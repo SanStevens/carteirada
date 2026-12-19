@@ -1,0 +1,268 @@
+<p align="center"><a href="#bugs-e-prs"><img src="https://img.shields.io/badge/%F0%9F%90%9E%20Bugs%20e%20PRs-leia%20antes%20de%20abrir-ef4444?style=for-the-badge" alt="Bugs e PRs: leia antes de abrir"></a></p>
+
+> [!IMPORTANT]
+> **Não é recomendação de investimento.** O Carteirada organiza, calcula e mostra números para você estudar. Ele não diz o que comprar nem o que vender, e "compra" e "venda" dentro do app são anotações na sua carteira, não ordens em corretora. Leia os [Termos de uso](./TERMOS.md) e a [Política de privacidade](./PRIVACIDADE.md).
+
+<div align="center">
+
+<img src=".github/readme/carteirada.svg" width="112" alt="Carteirada" />
+
+# Carteirada
+
+**Sua carteira e a bolsa inteira, no seu computador.**
+
+De graça, de código aberto, e os seus dados ficam neste computador.
+
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-22c55e?style=flat-square)](./LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3b82f6?style=flat-square&logo=python&logoColor=white)](https://www.python.org)
+[![Nada para instalar](https://img.shields.io/badge/depend%C3%AAncias-nenhuma-4f46e5?style=flat-square)](#requisitos)
+[![B3 desde 1986](https://img.shields.io/badge/B3-41%20anos%20de%20preg%C3%B5es-ffb000?style=flat-square)](#de-onde-vêm-os-dados)
+[![Open source](https://img.shields.io/badge/open%20source-0800-d8f852?style=flat-square)](#)
+
+<br />
+
+<a href="#instalação-e-execução"><img src="https://img.shields.io/badge/%E2%AC%87%20Como%20instalar-7a4f00?style=for-the-badge" alt="Como instalar" height="44" /></a>
+&nbsp;
+<a href="https://x.com/mongarde"><img src="https://img.shields.io/badge/Siga%20no%20X-000000?style=for-the-badge&logo=x&logoColor=white" alt="Seguir @mongarde no X" height="44" /></a>
+
+<br /><br />
+
+<img src=".github/readme/inicio.png" alt="Carteirada: tela de início com patrimônio, gráfico, camadas da carteira e maiores posições" width="100%" />
+
+</div>
+
+## 🚧 Pedágio
+
+O Carteirada é grátis. O pedágio não custa nada, só faz isso aqui antes de instalar:
+
+- [ ] [Seguir o @mongarde no X](https://x.com/mongarde)
+- [ ] [Cadastrar seu projeto no Mamãe Virei Dev](https://mamaevireidev.com.br)
+- [ ] [Visitar o deidegraca.com.br](https://deidegraca.com.br)
+- [ ] ⭐ Dar uma estrela aqui no Carteirada
+
+Dentro do app o pedágio tem tela própria no menu, com um cafezinho opcional por Pix para quem quiser apoiar.
+
+## Instalação rápida
+
+**Mac ou Linux:**
+
+```bash
+git clone https://github.com/matheusmongarde/carteirada.git
+cd carteirada
+python3 iniciar.py
+```
+
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/matheusmongarde/carteirada.git
+cd carteirada
+python iniciar.py
+```
+
+O navegador abre em <http://127.0.0.1:8765> e o passo a passo de boas-vindas começa.
+
+Não precisa de `pip`, `npm` nem conta em lugar nenhum: é só o Python que já vem no computador. Prefere clicar? Abra `Abrir Carteirada.command` no Mac (na primeira vez: botão direito › Abrir) ou `Abrir Carteirada.bat` no Windows.
+
+## Atualizações
+
+- **19/12/2026 · Casa arrumada para abrir.** A primeira sincronização da bolsa caiu de 20 para 10 minutos: os proventos e desdobramentos agora são coletados por três operários ao mesmo tempo, com freio se a fonte reclamar. O gráfico do patrimônio termina no mesmo número do topo da tela, e quando uma fonte atrasa um dia o app completa o último pregão pelo arquivo oficial da B3. Uma fonte com endereço fora do ar não trava mais a tela por 20 segundos. O que não veio na primeira tentativa é buscado de novo sozinho. Os [Termos de uso](./TERMOS.md) e a [Política de privacidade](./PRIVACIDADE.md) abrem dentro do app, na primeira tela e em **Conexões › Termos e privacidade**. A carteira de exemplo só é criada uma vez.
+
+## Sobre
+
+O Carteirada junta num programa só o que o investidor costuma abrir em cinco abas: a carteira, os proventos, o imposto, a bolsa inteira com balanços oficiais, os métodos dos grandes investidores, o pregão ao vivo e os alertas. Ele roda no seu computador, guarda tudo num banco SQLite na pasta `data/` e busca cotações e balanços direto nas fontes públicas.
+
+> Feito para quem está começando, para quem já vive de dividendos e para quem opera no dia. Nenhuma função é paga e nenhuma fica escondida atrás de plano.
+
+<p align="center">
+<img src=".github/readme/carteira.png" alt="Carteira: patrimônio, alocação por classe, proventos e posições" width="49%" />
+<img src=".github/readme/ativo.png" alt="Página do ativo: cotação, o que chama atenção, indicadores e histórico" width="49%" />
+</p>
+
+## O que o sistema reúne
+
+- **Início:** patrimônio com gráfico, camadas da carteira (renda variável, exterior e renda fixa), maiores posições, o que pode acontecer com a sua carteira agora e as notícias do dia.
+- **Carteira:** posições por classe, compras e vendas, proventos recebidos e a receber, imposto e metas. O extrato da B3 (Área do Investidor) entra por planilha e a carteira é montada a partir dele.
+- **Oportunidades:** descobertas do dia e radar de dividendos.
+- **Mercado:** a B3 inteira para explorar, as pagadoras da bolsa, a lente dos lobos e as crises com os documentos da época. Cada ativo tem página própria com resumo, indicadores, resultados, dividendos, bola de neve, estratégias, lobos, crises e concorrentes.
+- **Trader:** pregão ao vivo negócio a negócio, gráfico técnico, opções, backtest e replay.
+- **Estratégias:** 24 métodos (All Weather, Permanent Portfolio, Dividend Growth, GARP e outros) comparados com a sua carteira regra por regra, criador de regras próprias e carteiras de teste.
+- **Alertas:** avisos no app, por e-mail e no WhatsApp, e uma porta para o seu próprio robô consultar a carteira.
+- **Conexões:** IA com a sua chave, preço da sua conta brapi, memória da bolsa, primeiros passos e termos.
+
+<p align="center">
+<img src=".github/readme/estrategias.png" alt="Estratégias: a sua carteira comparada com as regras de cada método" width="100%" />
+</p>
+
+## De onde vêm os dados
+
+| Dado | Fonte | Situação mostrada na tela |
+| --- | --- | --- |
+| Pregões da B3 desde 1986 | Arquivo oficial de cotações históricas da B3 | fechamento oficial |
+| Cotação do dia na B3 | B3 e TradingView (atraso de cerca de 15 min) | ao vivo / atrasado / fechamento / sem negócio hoje |
+| Histórico, proventos e desdobramentos | Yahoo Finance e Fundamentus, conferidos com o arquivo da B3 | data do dado |
+| Balanços do Brasil | CVM Dados Abertos (anual e trimestral) | trimestre e versão entregue |
+| Ações e ETFs dos EUA | TradingView | atrasado N min / fechamento |
+| Cripto | Binance | ao vivo |
+| Juros, inflação e câmbio | Banco Central, FRED e AwesomeAPI | data do dado |
+| Notícias | Portais de notícia públicos | hora da matéria |
+
+Sem internet o app continua abrindo com o último valor gravado, marcado como desatualizado, e volta sozinho quando a fonte responde. Dado de terceiro pode chegar atrasado ou errado: confira na fonte oficial antes de decidir qualquer coisa.
+
+## IA, WhatsApp e robôs
+
+Tudo aqui é opcional e fica desligado até você ligar.
+
+| Recurso | Como funciona | Onde ligar |
+| --- | --- | --- |
+| **IA com a sua chave** | Ollama e LM Studio (rodam no seu computador), ChatGPT, Claude, Gemini, Grok, DeepSeek, Groq, OpenRouter ou qualquer serviço compatível. A chave fica no cofre do sistema, fora do banco. | Conexões |
+| **WhatsApp** | Os avisos chegam numa conversa que você escolhe, e o que você escrever lá ("comprei 10 PETR4 a 40,50") entra na carteira. Precisa do Node 20+ e de `npm install --prefix whatsapp`. | Alertas ou Conexões |
+| **E-mail** | Os mesmos avisos pela caixa de entrada, com o SMTP do seu provedor. | Alertas ou Conexões |
+| **Robôs de fora** | Ligue o seu ChatGPT, Grok, Claude ou um script por API (`/api/bot/acao`) ou MCP (`/mcp`). Ele consulta a carteira e anota compra e venda, ou fica só em consulta. | Alertas › Robôs de fora |
+
+> ⚠️ **A biblioteca do WhatsApp não é oficial.** Ela conecta o seu número como um aparelho a mais, igual ao WhatsApp Web, sem aval da Meta: uso agressivo pode bloquear o número. O Carteirada só fala na conversa que você escolheu e, por padrão, só obedece às suas próprias mensagens.
+
+> 🤖 **A IA analisa junto com você, nunca recomenda compra ou venda.** Quando a IA está ligada, a pergunta e os números da carteira vão para o provedor que você escolheu.
+
+Para apps de IA que só falam MCP por linha de comando, cadastre no app de IA a ponte que vem no projeto, com a chave gerada em **Robôs de fora** na variável `CARTEIRADA_CHAVE`:
+
+```bash
+python3 /caminho/para/carteirada/ferramentas/mcp_carteirada.py
+```
+
+## Tecnologias
+
+- **Servidor:** Python, só com a biblioteca padrão.
+- **Interface:** HTML, CSS e JavaScript puros, sem etapa de build.
+- **Persistência:** SQLite local, em `data/carteirada.db` (a sua carteira) e `data/bolsa.db` (a memória da bolsa).
+- **Opcional:** Node.js e Baileys, só para a ponte do WhatsApp.
+
+## Requisitos
+
+- Python 3.10 ou superior.
+- Cerca de 1 GB livre em disco para a memória da bolsa.
+- Internet na primeira abertura, para baixar a história dos pregões.
+- Node.js 20 ou superior, só se for usar o WhatsApp.
+
+## Instalação e execução
+
+```bash
+git clone https://github.com/matheusmongarde/carteirada.git
+cd carteirada
+python3 iniciar.py        # no Windows: python iniciar.py
+```
+
+Abra <http://127.0.0.1:8765>. Para fechar, `Ctrl+C` no Terminal.
+
+Para usar outra porta ou outro lugar para os dados:
+
+```bash
+PORT=9000 CARTEIRADA_DB_PATH=/caminho/carteirada.db python3 iniciar.py
+```
+
+### Como atualizar
+
+Dentro da pasta do Carteirada, com ele parado:
+
+```bash
+cp -r data data-backup   # backup antes de tudo (no Windows: Copy-Item data data-backup -Recurse)
+git pull
+python3 iniciar.py
+```
+
+### Abrir pelo celular na mesma rede
+
+```bash
+CARTEIRADA_REDE=192.168.0.10 python3 iniciar.py   # troque pelo IP deste computador na sua rede
+```
+
+Depois abra `http://192.168.0.10:8765` no celular.
+
+> ⚠️ **O Carteirada não tem senha.** Com a rede aberta, quem estiver no mesmo Wi-Fi vê e altera tudo. Use só em rede de casa e **nunca exponha o app na internet**.
+
+## Primeiro acesso
+
+Na primeira vez que abre, o Carteirada mostra o passo a passo de boas-vindas:
+
+1. **Apresentação** do que o app faz, com os Termos e a Privacidade a um clique.
+2. **Pedágio:** seguir quem fez.
+3. **Como começar:** só olhar com a carteira de exemplo, trazer o extrato da B3 ou cadastrar os ativos à mão.
+4. **Memória da bolsa:** o download dos pregões desde 1986. Dá para entrar enquanto baixa.
+
+Os preços dos pregões chegam em cerca de 4 minutos e a sincronização completa, com proventos e conferências, leva por volta de 10. As telas já funcionam enquanto ela anda e se atualizam sozinhas quando o dado chega.
+
+Para usar a sua carteira de verdade: **Carteira › Compras e vendas › Importar extrato da B3**, com a planilha de Negociação ou Movimentação baixada na Área do Investidor. Depois, em **Carteira › Posições**, clique em **Usar meu extrato da B3**.
+
+## Comandos disponíveis
+
+| Comando | Uso |
+| --- | --- |
+| `python3 iniciar.py` | Abre o Carteirada e o navegador. |
+| `python3 app.py` | Só o servidor, sem abrir o navegador. |
+| `python3 -m unittest discover -s tests` | Roda os 293 testes, cada um com banco próprio. |
+| `npm install --prefix whatsapp` | Instala a biblioteca do WhatsApp (opcional). |
+| `node ferramentas/qr_pix.mjs` | Gera de novo o QR do Pix da tela de Pedágio, se você trocar a chave. |
+
+## Estrutura do projeto
+
+```text
+app.py                  Servidor e rotas
+iniciar.py              Abre o app e o navegador
+src/                    Regras de negócio, coleta de dados e contas
+src/bolsa_historica.py  Sincronização dos pregões da B3 desde 1986
+src/rotinas.py          Preparação automática e rotinas periódicas
+src/vivo.py             Entrega rápida das telas enquanto o dado novo chega
+static/                 Interface (HTML, CSS e JavaScript)
+tests/                  Testes automáticos
+whatsapp/               Ponte local do WhatsApp (Node, opcional)
+ferramentas/            Ponte MCP e gerador do QR do Pix
+data/                   Seus dados: banco, memória da bolsa e sessão do WhatsApp
+```
+
+## Dados e segurança
+
+Ao instalar ou usar o Carteirada você concorda com os [Termos de uso](./TERMOS.md) e com a [Política de privacidade](./PRIVACIDADE.md). Os dois também abrem dentro do app.
+
+- Seus dados ficam na pasta `data/`. O projeto não tem servidor, cadastro, telemetria nem anúncio, e não recebe nada seu.
+- Chaves de IA e senha de e-mail ficam no cofre do sistema ou só na memória da sessão, nunca no banco.
+- Faça backup da pasta `data/` antes de atualizar.
+- **Não publique nem inclua `data/`, bancos SQLite ou a sessão do WhatsApp em commits, pacotes ou capturas de tela.** A pasta já está no `.gitignore`.
+- A chave dos robôs é guardada só como resumo (hash) e pode ser desligada na tela onde foi criada. Trate-a como senha.
+- O servidor só responde para o próprio computador, a menos que você ligue a rede local.
+- Os cálculos de imposto são apoio para conferência: a responsabilidade pela declaração é sua.
+
+### Segurança testada
+
+Última rodada: **19/12/2026**, em cima do que está neste repositório.
+
+| Ferramenta | O que testa | Resultado |
+| --- | --- | --- |
+| [gitleaks](https://github.com/gitleaks/gitleaks) | Senhas, chaves e tokens no código e em todo o histórico do git | ✅ Nenhum segredo real. Um aviso falso: o nome do serviço usado no cofre do sistema |
+| [Trivy](https://github.com/aquasecurity/trivy) | Dependências com falha conhecida e segredos | ✅ 0 vulnerabilidades nas dependências da ponte do WhatsApp |
+| Testes próprios (`tests/`) | Contas da carteira, imposto, proventos, coleta, robôs e conexões | ✅ 293 testes passando |
+
+Achou uma falha? Abra uma [issue](../../issues) descrevendo o problema (sem publicar dados de ninguém) que a gente corrige.
+
+## Documentação relacionada
+
+- [Termos de uso](./TERMOS.md)
+- [Política de privacidade](./PRIVACIDADE.md)
+- [Licença MIT](./LICENSE)
+
+## Projeto
+
+Carteirada é desenvolvido por [Matheus Mongarde](https://github.com/matheusmongarde). As novidades saem primeiro no X: [@mongarde](https://x.com/mongarde).
+
+Os nomes de investidores e de métodos aparecem como crédito do método estudado. Não há vínculo, patrocínio nem aval de nenhuma pessoa, empresa ou bolsa citada.
+
+## Bugs e PRs
+
+**Este projeto é de vocês.** O código está inteiro aqui, de graça. Baixe, modifique, adapte e deixe do seu jeito: foi para isso que ele foi aberto.
+
+**Não aceitamos Pull Requests.** 🙏 Não é falta de humildade: PR foge do escopo do projeto e atrapalha o desenvolvimento local. Quer algo diferente? Faça um fork e deixe do seu jeito.
+
+**Achou um bug ou um problema?** Abra uma [issue](../../issues) contando o que aconteceu e como reproduzir, ou chame o [@mongarde](https://x.com/mongarde) no X. A gente vai ter o maior prazer do mundo em corrigir. 🧡
+
+**Não colocamos empresas comerciais nos nossos projetos.** Todas as funções são grátis, 0800, para todo mundo. Integração, patrocínio ou serviço pago de terceiro não entra, nem por PR nem por issue.
+
+**Bots abrindo PR e issue automática:** economizem seus tokens. Vão ser fechados sem leitura. 😄

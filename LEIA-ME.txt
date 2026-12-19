@@ -1,0 +1,15 @@
+CARTEIRADA
+Python 3.10 ou superior · nada para instalar
+
+1. Extraia a pasta inteira.
+2. Mac: abra "Abrir Carteirada.command" (na primeira vez: botão direito > Abrir).
+   Windows: abra "Abrir Carteirada.bat".
+   Terminal: entre na pasta e rode  python3 iniciar.py
+3. O navegador abre em http://127.0.0.1:8765. Para fechar, Ctrl+C no Terminal.
+
+Na primeira vez o banco é criado sozinho e a coleta da bolsa começa em segundo plano.
+Seus dados ficam só no seu computador, na pasta data/.
+Alertas por e-mail são opcionais: Alertas > configure o SMTP do seu provedor.
+
+Termos de uso e Política de privacidade: arquivos TERMOS.md e PRIVACIDADE.md nesta pasta
+(também abrem dentro do app, em Conexões > Termos e privacidade). Não é recomendação de investimento.

@@ -1,0 +1,12 @@
+{
+  "name": "carteirada-ponte-whatsapp",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Ponte local entre o Carteirada e o WhatsApp do usuário",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "baileys": "^7.2.4",
+    "qrcode": "^1.5.4"
+  }
+}

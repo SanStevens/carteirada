@@ -1,0 +1,31 @@
+# Dados pessoais, banco local e logs
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Sistema / IDE
+.DS_Store
+.vscode/
+.idea/
+*.swp
+dist/
+build/
+
+# Biblioteca do WhatsApp instalada localmente
+node_modules/
+
+# Documentos internos de trabalho (auditorias, filas, rascunhos): não sobem
+docs/
+
+# Arquivo de trabalho do promptmaster (decisões travadas): não sobe
+decisions.md

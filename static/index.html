@@ -1,0 +1,1369 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <script>/* tema salvo, aplicado antes de pintar a tela (sem piscar) */try{var t=localStorage.getItem("carteirada_tema");if(t)document.documentElement.dataset.tema=t;if(localStorage.getItem("carteirada_menu")==="oculto")document.documentElement.classList.add("menu-oculto");}catch(e){}</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Carteirada</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M2 5L11 10L16 6L21 10L30 5L26 21L16 30L6 21ZM7 11L9 19L14 23L12 15ZM25 11L20 15L18 23L23 19Z%27 fill=%27%23ffb000%27 fill-rule=%27evenodd%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><filter id="rail-goo"><feGaussianBlur in="SourceGraphic" stdDeviation="5"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"/></filter></svg>
+    <div class="rail-borda" aria-hidden="true"></div>
+    <nav class="rail" aria-label="Áreas do Carteirada">
+      <i class="rail-fantasma" aria-hidden="true"></i>
+      <div class="rail-liquido" aria-hidden="true"><i class="gota-rastro"></i><i class="gota"></i></div>
+      <button class="rail-marca" data-area-ir="inicio" title="Carteirada · Início" aria-label="Carteirada, ir para o início"><svg viewBox="0 0 32 32" width="28" height="28"><path d="M2 5L11 10L16 6L21 10L30 5L26 21L16 30L6 21ZM7 11L9 19L14 23L12 15ZM25 11L20 15L18 23L23 19Z" fill="currentColor" fill-rule="evenodd"/></svg></button>
+      <div class="rail-areas">
+      <button class="nav-item active" data-area="inicio" title="Início"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v10H15v-6H9v6H3Z"/></svg><span>Início</span></button>
+      <button class="nav-item" data-area="carteira" title="Carteira"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7H5a2 2 0 0 1 0-4h12v4M3 5v14a2 2 0 0 0 2 2h15V7M21 11h-5a3 3 0 0 0 0 6h5Z"/></svg><span>Carteira</span></button>
+      <button class="nav-item" data-area="oportunidades" title="Oportunidades"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg><span>Oportunidades</span></button>
+      <button class="nav-item" data-area="mercado" title="Mercado"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8a9 9 0 1 1-4-4M17 11a5 5 0 1 1-4-4M12 12l9-9"/></svg><span>Mercado</span></button>
+      <button class="nav-item" data-area="trader" title="Trader"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v5m0 9v4M3.5 8h5v9h-5ZM17 3v3m0 7v8M14.5 6h5v7h-5Z"/></svg><span>Trader</span></button>
+      <button class="nav-item" data-area="estrategias" title="Estratégias"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h6v6H3ZM15 15h6v6h-6ZM6 9v6q0 3 3 3h6M15 6h6m-3-3 3 3-3 3"/></svg><span>Estratégias</span></button>
+      <button class="nav-item" data-area="alertas" title="Alertas"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18h16l-2-4V9a6 6 0 0 0-12 0v5ZM10 21h4"/></svg><span>Alertas</span><i id="rail-alertas-n" class="rail-n" hidden></i></button>
+      <button class="nav-item nav-catraca" data-area="pedagio" title="Pedágio: o app é de graça, o pedágio é seguir quem fez"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 21V8.5a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2V21Z"/><g class="catraca-gira"><path d="M11 12h9.5M11 12l4.6-7.6M11 12l4.6 7.6"/></g><circle cx="11" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg><span>Pedágio</span></button>
+    </div>
+      <div class="rail-pe">
+          <button id="btn-config" class="rail-util" title="Conexões: APIs e IA" aria-label="Conexões: APIs e IA">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+          </button>
+          <button id="btn-menu-esconder" class="rail-util" type="button" title="Esconder o menu" aria-label="Esconder o menu" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9 4v16"/><path class="seta" d="M16 9.5 13.5 12l2.5 2.5"/></svg>
+          </button>
+      </div>
+    </nav>
+    <div class="main-wrap">
+      <header class="topbar">
+        <h1 id="top-titulo" class="top-titulo">Início</h1>
+        <nav id="top-abas" class="top-abas" aria-label="Seções desta área"></nav>
+        <div class="top-right">
+        <div class="search-box">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="global-search" type="text" autocomplete="off" placeholder="Buscar ativo" aria-label="Buscar qualquer ativo da B3" />
+            <span class="kbd">⌘K</span>
+            <div id="global-search-dd" class="global-search-dd hidden"></div>
+        </div>
+        <datalist id="b3-ativos-datalist"></datalist>
+          <button id="btn-atualizar" class="icon-btn" title="Atualizar dados" aria-label="Atualizar dados">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
+          <button id="btn-tema" class="icon-btn" title="Modo claro / escuro" aria-label="Alternar modo claro e escuro">
+            <svg class="ico-lua" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+            <svg class="ico-sol" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="painel-topo">
+        <div id="macro-strip" class="macro-strip"><span class="muted">Sincronizando...</span></div>
+        <div id="fita" class="fita vazia" aria-label="Fita de cotações"><div class="fita-trilho"></div></div>
+      </div>
+
+      <div id="aviso-bootstrap" class="example-banner hidden">
+        <span id="bootstrap-txt">Preparando base local...</span>
+        <button id="btn-bootstrap-retomar" class="pill-btn pill-dark hidden">Retomar preparação</button>
+      </div>
+
+
+      <!-- ========================================================= -->
+      <!-- ABA 1: VISÃO GERAL (BENTO ORIGINAL + ZERO EMOJIS)         -->
+      <!-- ========================================================= -->
+      <div id="subnav" class="subnav"></div>
+      <section id="tab-overview" class="view active">
+        <div class="bento-main">
+          <div class="bento-left">
+            <!-- HERO BALANCE + AREA CHART -->
+            <div class="card hero-card">
+              <div class="hero-head">
+                <div>
+                  <div class="card-kicker">Patrimônio Total</div>
+                  <div class="hero-value-row">
+                    <span id="hero-total" class="hero-value num">R$ 0,00</span>
+                    <span id="hero-delta" class="mint-badge num">+0,00%</span>
+                  </div>
+                </div>
+                <div class="period-pills" id="period-pills">
+                  <button class="p-pill" data-p="1y">1 ano</button>
+                  <button class="p-pill" data-p="6m">6 meses</button>
+                  <button class="p-pill active" data-p="3m">3 meses</button>
+                  <button class="p-pill" data-p="1m">1 mês</button>
+                </div>
+              </div>
+
+              <div class="chart-stage" id="area-chart-wrap">
+                <div id="area-tooltip" class="chart-tooltip hidden"></div>
+                <svg id="area-chart-svg" viewBox="0 0 720 225" preserveAspectRatio="none"></svg>
+              </div>
+
+              <div class="hero-foot">
+                <div class="foot-stat">
+                  <span class="muted">Total investido</span>
+                  <strong id="hero-investido" class="num">R$ 0,00</strong>
+                </div>
+                <div class="foot-legend">
+                  <span id="hero-hist-legend"><i class="dot dot-amber"></i> Histórico real por ativo</span>
+                  <span><i class="dot dot-mint"></i> Patrimônio atual</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- LINHA INFERIOR: CARD ÂMBAR + BARRAS VERTICAIS -->
+            <div class="bento-bottom-row">
+              <div class="card amber-callout">
+                <div class="amber-badge">Radar de Estresse</div>
+                <h3>O que pode acontecer com sua carteira agora?</h3>
+                <p>Cruze sua carteira com os temas em pauta hoje, crises históricas e sua IA.</p>
+                <div id="hot-chips-home" class="hot-chips"></div>
+                <button id="btn-agora" class="btn-white-pill">Analisar agora ↗</button>
+              </div>
+
+              <div class="card bars-card">
+                <div class="card-head-row">
+                  <div>
+                    <div class="card-kicker">Top Posições</div>
+                    <div class="sub-metric">
+                      <strong id="bars-total" class="num">R$ 0,00</strong>
+                      <span id="bars-count" class="mint-text">0 ativos</span>
+                    </div>
+                  </div>
+                  <button class="pill-btn pill-dark" data-goto="carteira">Ver tabela ↗</button>
+                </div>
+                <div id="bars-stage" class="bars-stage"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- COLUNA DIREITA: STACKED CARDS + RADAR RECENTE -->
+          <div class="bento-right">
+            <div class="card stack-panel">
+              <div class="stack-head">
+                <span>Camadas da Carteira</span>
+                <button id="btn-quick-add" class="pill-btn pill-glass">+ Novo ativo</button>
+              </div>
+
+              <div class="card-stack">
+                <div class="layer-card layer-back-2">
+                  <span>EXTERIOR / DÓLAR</span>
+                  <strong id="stack-ext" class="num">R$ 0,00</strong>
+                </div>
+                <div class="layer-card layer-back-1">
+                  <span>RENDA FIXA</span>
+                  <strong id="stack-rf" class="num">R$ 0,00</strong>
+                </div>
+                <div class="layer-card layer-front">
+                  <div class="lf-top">
+                    <span class="lf-brand">RENDA VARIÁVEL</span>
+                    <span class="chip-sim"></span>
+                  </div>
+                  <div class="lf-label">Alocado em Bolsa e FIIs</div>
+                  <div class="lf-bottom">
+                    <strong id="stack-rv" class="num">R$ 0,00</strong>
+                    <span id="stack-hhi-badge" class="mint-badge">HHI —</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="stack-actions">
+                <button class="pill-btn pill-dark-lg" data-goto="lobos">Lobos</button>
+                <button class="pill-btn pill-orange-lg" id="btn-agora-2">Testar Crises</button>
+              </div>
+            </div>
+
+            <div class="card recent-panel">
+              <div class="card-head-row">
+                <h3>Radar recente</h3>
+                <button class="link-btn" data-goto="noticias">Ver todas</button>
+              </div>
+              <div id="recent-news-list" class="recent-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 2: MINHA CARTEIRA                                     -->
+      <!-- ========================================================= -->
+      <section id="tab-carteira" class="view">
+        <div id="aviso-exemplos" class="exemplo-card hidden">
+          <div><strong>Esta é uma carteira de exemplo.</strong><span>Ela existe para você testar o Carteirada na hora. Troque pela sua quando quiser.</span></div>
+          <div class="exemplo-acoes">
+            <button id="btn-montar-extrato" class="pill-btn pill-orange hidden" onclick="montarCarteiraDoExtrato(this)">Usar meu extrato da B3</button>
+            <button id="btn-limpar-exemplos" class="pill-btn pill-dark">Começar do zero</button>
+          </div>
+        </div>
+        <div id="cart-avancada" class="cart-avancada"></div>
+        <div class="cart-estoque" id="cart-graficos">
+          <div class="card ca-aloc" id="card-alocacao">
+            <div class="card-head-row">
+              <h3>Alocação por classe</h3>
+              <span id="cart-qtd-pill" class="pill-tag">0 ativos</span>
+            </div>
+            <div class="gauge-wrap">
+              <svg id="gauge-svg" viewBox="0 0 260 150"></svg>
+              <div class="gauge-center">
+                <div class="muted">Patrimônio</div>
+                <strong id="gauge-total" class="num">R$ 0,00</strong>
+              </div>
+            </div>
+            <div id="gauge-legend" class="gauge-legend"></div>
+          </div>
+
+          <div class="card" id="card-risco">
+            <div class="card-head-row">
+              <h3>Risco e concentração</h3>
+              <span id="hhi-pill" class="mint-badge">HHI 0</span>
+            </div>
+            <div id="markowitz-box" class="markowitz-box"></div>
+          </div>
+        </div>
+
+        <!-- cadastro de ativo: abre na gaveta, chamado pelo botão do card "Suas posições" e pelo "+ Novo ativo" do Início -->
+        <form id="form-add" class="add-form" data-recolher="Adicionar ativo" data-botao="aqui" data-ajuda="Ações, FIIs, ETFs e cripto precisam só do código, da quantidade e de quanto você pagou. Renda fixa pede também o indexador e a taxa.">
+          <label class="fld"><span>Código do ativo</span><input name="ticker" placeholder="PETR4, MXRF11, AAPL, BTC" required autocomplete="off" autocapitalize="characters" /></label>
+          <label class="fld"><span>Nome (opcional)</span><input name="nome" placeholder="Petrobras PN" autocomplete="off" /></label>
+          <label class="fld fld-wide"><span>Classe</span>
+            <select name="classe">
+              <option value="acao_br">Ação</option>
+              <option value="fii">FII ou Fiagro</option>
+              <option value="exterior">Exterior ou ETF</option>
+              <option value="cripto">Cripto</option>
+              <option value="renda_fixa">Renda fixa</option>
+            </select></label>
+          <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" placeholder="100" required inputmode="decimal" /></label>
+          <label class="fld"><span>Preço médio pago, em R$</span><input name="preco_medio" type="number" step="any" min="0" placeholder="32,50" required inputmode="decimal" /></label>
+          <label class="fld"><span>Setor (opcional)</span><input name="setor" placeholder="Petróleo e gás" autocomplete="off" /></label>
+          <label class="fld fld-wide so-rf"><span>Indexador da renda fixa</span>
+            <select name="indexador">
+              <option value="">Não informar</option>
+              <option value="SELIC">Selic</option>
+              <option value="CDI">% do CDI</option>
+              <option value="IPCA">IPCA +</option>
+              <option value="PRE">Prefixado</option>
+            </select></label>
+          <label class="fld so-rf"><span>Taxa ao ano (6,5 ou 110 para % do CDI)</span><input name="taxa_anual" type="number" step="any" placeholder="6,5" inputmode="decimal" /></label>
+          <label class="fld so-rf"><span>Data da aplicação</span><input name="data_aplicacao" type="date" /></label>
+          <label class="fld so-rf"><span>Vencimento</span><input name="data_vencimento" type="date" /></label>
+          <button type="submit" class="pill-btn pill-orange">Salvar ativo</button>
+        </form>
+
+        <!-- tabela antiga: tudo o que ela fazia (excluir, preço da sua API, renda fixa, cadastro) agora está na carteira avançada acima -->
+        <div class="card hidden" id="cart-tabela-antiga">
+          <div class="card-head-row">
+            <div>
+              <h3>Ativos da carteira</h3>
+              <div class="muted">Compare o preço público gratuito com a sua API configurada lado a lado</div>
+            </div>
+            <button id="btn-toggle-add" class="pill-btn pill-orange">+ Adicionar ativo</button>
+          </div>
+
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ativo</th>
+                  <th>Classe / Setor</th>
+                  <th class="num">Qtd</th>
+                  <th class="num">Preço Público</th>
+                  <th class="num">Sua API</th>
+                  <th class="num">Total (R$)</th>
+                  <th class="num">Peso</th>
+                  <th class="num">Resultado</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="tbody-ativos"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 3: RADAR INTELIGENTE & MEMÓRIA DE MERCADO B3 (V3.2)   -->
+      <!-- ========================================================= -->
+      <section id="tab-mercado" class="view">
+        <div id="mercado-vitrine" class="mv"></div>
+        <div class="card" id="mercado-tabela">
+          <div class="card-head-row">
+            <div>
+              <h3>Todos os ativos da B3</h3>
+              <div id="mercado-meta" class="muted">Carregando ativos da B3...</div>
+            </div>
+            <div class="card-acoes">
+              <label class="busca-campo busca-larga"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="mercado-busca" type="search" placeholder="Código, empresa, setor ou CNPJ" autocomplete="off" aria-label="Pesquisar na B3" /></label>
+              <button id="btn-mercado-refresh" class="pill-btn">Atualizar B3</button>
+            </div>
+          </div>
+
+          <div class="filter-pills" id="mercado-filtros">
+            <button class="f-pill active" data-mf="todos">Todos</button>
+            <button class="f-pill" data-mf="acao_br">Ações BR</button>
+            <button class="f-pill" data-mf="fii">FIIs</button>
+            <button class="f-pill" data-mf="fiagro">Fiagros</button>
+            <button class="f-pill" data-mf="fi_infra">FI-Infras</button>
+            <button class="f-pill" data-mf="etf">ETFs</button>
+            <button class="f-pill" data-mf="bdr">BDRs</button>
+            <button class="f-pill" data-mf="graham">Graham ≥ +20%</button>
+            <button class="f-pill" data-mf="roic">ROIC ≥ 15%</button>
+          </div>
+
+          <div class="table-wrap" data-paginar="25">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ativo</th>
+                  <th>Tipo e setor</th>
+                  <th class="num">Preço</th>
+                  <th class="num">Hoje</th>
+                  <th class="num">P/L</th>
+                  <th class="num">P/VP</th>
+                  <th class="num">DY</th>
+                  <th class="num">ROIC</th>
+                  <th class="num">ROE</th>
+                  <th class="num" title="Quanto o preço está abaixo (+) ou acima (−) do valor justo de Graham">Margem Graham</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="tbody-mercado"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 4: LENTE DOS LOBOS                                    -->
+      <!-- ========================================================= -->
+      <section id="tab-lobos" class="view">
+        <div class="card lobos-explorar">
+          <div id="lobos-grid" class="lobos-abas" role="tablist" aria-label="Lobos"></div>
+          <div id="lobo-detalhe" class="lobo-detalhe"></div>
+        </div>
+        <div class="card" style="margin-bottom:18px">
+          <div class="card-head-row">
+            <div>
+              <h3>Os lobos na sua carteira</h3>
+              <div class="muted">Os números de cada ação sua e quais lobos dão sinal nela hoje.</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ação</th>
+                  <th class="num">Preço</th>
+                  <th class="num">P/L</th>
+                  <th class="num">P/VP</th>
+                  <th class="num">ROIC</th>
+                  <th class="num">ROE</th>
+                  <th class="num">Graham (VI)</th>
+                  <th class="num">Margem</th>
+                  <th>Sinais</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="tbody-fundamentos"></tbody>
+            </table>
+          </div>
+          <div id="lentes-cruzamento" class="hidden" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px"></div>
+        </div>
+
+        <div class="card" id="card-graham">
+          <div class="card-head-row">
+            <div>
+              <h3>Preço justo de Graham</h3>
+              <div class="muted">Fórmula aberta: <code>VI = √(22,5 × LPA × VPA)</code> · Ferramenta educacional, não recomendação.</div>
+            </div>
+          </div>
+          <form id="form-graham" class="graham-form" data-recolher="Calcular na mão">
+            <input name="lpa" type="number" step="any" placeholder="LPA (ex: 6.20)" required />
+            <input name="vpa" type="number" step="any" placeholder="VPA (ex: 32.00)" required />
+            <input name="preco" type="number" step="any" placeholder="Preço atual (ex: 39.04)" required />
+            <button type="submit" class="pill-btn pill-orange">Calcular</button>
+          </form>
+          <div id="graham-result" class="graham-result hidden"></div>
+        </div>
+
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 5: CRISES HISTÓRICAS & PDFs                           -->
+      <!-- ========================================================= -->
+      <section id="tab-crises" class="view">
+        <div class="card" style="margin-bottom:18px">
+          <div class="card-head-row">
+            <div>
+              <h3>Crises e guerras históricas</h3>
+              <div class="muted">Clique num ponto da linha do tempo: o que aconteceu, por quê, e quanto a sua carteira de hoje teria sofrido.</div>
+            </div>
+          </div>
+          <div id="crises-grid" class="crises-grid"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:18px">
+          <div class="card-head-row">
+            <div>
+              <h3>Com qual época o momento atual se parece</h3>
+              <div class="muted">Os juros, a inflação e o câmbio de hoje comparados com épocas normais e de crise.</div>
+            </div>
+          </div>
+          <div id="semelhanca-box"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <div>
+              <h3>Leitor de fatos relevantes</h3>
+              <div class="muted">Cole o comunicado de uma empresa ou fundo e veja em segundos o que nele mexe com o seu dinheiro: corte de provento, emissão de cotas, dívida, recuperação judicial.</div>
+            </div>
+          </div>
+          <form id="form-doc" data-recolher="Ler um comunicado" data-ajuda="Vale o link do PDF (CVM, RI, relatório de FII) ou o texto colado. O leitor marca os trechos de risco e os de provento." class="doc-form">
+            <input name="ticker" placeholder="Ticker (ex: VGIA11)" required />
+            <input name="titulo" placeholder="Título do documento" />
+            <input name="url" placeholder="Link do PDF ou comunicado (opcional)" />
+            <textarea name="texto" rows="3" placeholder="Ou cole aqui o texto do Fato Relevante / Relatório..."></textarea>
+            <button type="submit" class="pill-btn pill-orange">Escanear documento</button>
+          </form>
+          <div id="docs-list" class="news-list" style="margin-top:14px"></div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 7: ESTRATÉGIAS & CONSTRUTOR DE CARTEIRAS (V3.1)       -->
+      <!-- ========================================================= -->
+      <section id="tab-estrategias" class="view">
+        <div class="card" id="est-diagnostico">
+          <div class="card-head-row">
+            <div><h3>Hoje a sua carteira se parece com</h3><div class="muted">Comparamos a sua carteira com as regras de cada método. Clique numa linha para ver o que bateu e o que faltou.</div></div>
+            <button id="btn-estrategias-reload" class="pill-btn pill-dark">Refazer a conta</button>
+          </div>
+          <div id="estrategia-match-box" class="muted">Calculando...</div>
+        </div>
+        <div class="card tinta-ambar hidden" id="est-resultado">
+          <div id="est-exec-result"></div>
+          <form id="form-estrategia-exec" class="add-form" data-recolher="Testar em outros ativos ou com filtros">
+            <select name="estrategia_id" id="sel-est-exec" data-label="Método"></select>
+            <input name="tickers" data-label="Ativos" placeholder="vazio = sua carteira (ex.: PETR4, VALE3)" />
+            <input name="pl_max" type="number" step="any" data-label="P/L máximo" placeholder="opcional" />
+            <input name="pvp_max" type="number" step="any" data-label="P/VP máximo" placeholder="opcional" />
+            <input name="dy_min" type="number" step="any" data-label="DY mínimo (%)" placeholder="opcional" />
+            <input name="roic_min" type="number" step="any" data-label="ROIC mínimo (%)" placeholder="opcional" />
+            <input name="top_n" type="number" data-label="Ficar só com os melhores" placeholder="quantos (opcional)" />
+            <button type="submit" class="pill-btn pill-orange">Aplicar o método</button>
+          </form>
+        </div>
+        <div class="card pt-card">
+          <div class="pt-cabeca"><h3>Panteão dos métodos</h3>
+            <p class="muted">Escolha uma pergunta e o app faz a conta com os seus ativos e os dados da bolsa.</p></div>
+          <div id="estrategias-grid" class="lobos-grid"></div>
+        </div>
+      </section>
+
+      <section id="tab-regra" class="view">
+        <div class="card" id="regra-inicio">
+          <div class="card-head-row">
+            <div><h3>Suas regras</h3><div class="muted">Comece de um modelo pronto ou do zero.</div></div>
+            <button type="button" id="btn-ev-nova" class="pill-btn pill-orange">Criar do zero</button>
+          </div>
+          <div class="regra-modelos">
+            <button type="button" id="btn-ev-preset-renda" class="modelo-card"><strong>Renda segura</strong><span>Dividendo acima de 6%, caixa sobrando e empresa rentável</span><em>Usar este modelo</em></button>
+            <button type="button" id="btn-ev-preset-romp" class="modelo-card"><strong>Rompimento com volume</strong><span>Preço passa acima da média com volume maior que o normal</span><em>Usar este modelo</em></button>
+          </div>
+          <div id="ev-salvas-box"></div>
+        </div>
+
+        <div class="card hidden" id="card-editor-visual-v33">
+          <div class="ficha-cab"><strong>Montar regra</strong><button type="button" class="ficha-x" id="btn-ev-fechar" aria-label="Fechar">×</button></div>
+          <div class="passo">
+            <h4><i>1</i> O que você procura</h4>
+            <div class="add-form">
+            <input id="ev-nome" data-label="Nome da regra" placeholder="ex.: Renda segura" value="Minha regra" class="fld-nome" />
+            <input id="ev-ticker" data-label="Ativo para testar no passado" value="PETR4" />
+            <select id="ev-tf" title="Período da regra" data-label="Olhar o gráfico" data-escolha="lista">
+                <option value="1D">Diário</option>
+                <option value="1S">Semanal</option>
+                <option value="1M">Mensal</option>
+                <option value="1m">1 minuto</option>
+                <option value="5m">5 minutos</option>
+                <option value="15m">15 minutos</option>
+                <option value="1h">1 hora</option>
+              </select>
+            </div>
+            <div class="add-form passo-cond">
+            <select id="ev-campo" data-label="O quê">
+              <option value="fechamento">Preço de fechamento</option>
+              <option value="volume">Volume</option>
+              <option value="volume_relativo">Volume em relação à média</option>
+              <option value="rsi14">Índice de força (RSI 14)</option>
+              <option value="sma20">Média de 20 períodos</option>
+              <option value="sma50">Média de 50 períodos</option>
+              <option value="sma200">Média de 200 períodos</option>
+              <option value="dy_pct">Dividend Yield (%)</option>
+              <option value="pl">P/L</option>
+              <option value="pvp">P/VP</option>
+              <option value="roe">ROE (%)</option>
+              <option value="roic">ROIC (%)</option>
+              <option value="fcf">Fluxo de caixa livre</option>
+              <option value="margem_bazin_pct">Margem Bazin (%)</option>
+              <option value="graham_margem_pct">Margem Graham (%)</option>
+              <option value="cresc_lucro_yoy">Crescimento do lucro em 1 ano (%)</option>
+              <option value="div_pl">Dívida sobre patrimônio</option>
+            </select>
+            <select id="ev-op" data-label="Condição" data-escolha="lista">
+              <option value=">">maior que</option>
+              <option value=">=">maior ou igual a</option>
+              <option value="<">menor que</option>
+              <option value="<=">menor ou igual a</option>
+              <option value="cruza_acima">cruza para cima de</option>
+              <option value="cruza_abaixo">cruza para baixo de</option>
+              <option value="==">igual a</option>
+            </select>
+            <select id="ev-ref-tipo" data-label="Comparar com" data-escolha="lista">
+              <option value="valor">Um número</option>
+              <option value="campo">Uma média ou linha</option>
+              <option value="linha_grafico">Linha que desenhei</option>
+            </select>
+            <input id="ev-valor" type="number" step="any" data-label="Número" placeholder="ex.: 6" value="6" />
+            <select id="ev-valor-campo" class="hidden" data-label="Qual" data-escolha="lista">
+              <option value="sma20">Média de 20 períodos</option>
+              <option value="sma50">Média de 50 períodos</option>
+              <option value="sma200">Média de 200 períodos</option>
+              <option value="vol_media20">Volume médio de 20 dias</option>
+              <option value="linha_resistencia">Resistência traçada no gráfico</option>
+              <option value="linha_suporte">Suporte traçado no gráfico</option>
+            </select>
+            <select id="ev-linha" class="hidden" title="Linha salva" data-label="Qual linha" data-escolha="lista"></select><input hidden id="ev-mult" type="number" step="any" placeholder="Mult. (ex: 1.5)" value="1" style="width:95px" title="Multiplicador opcional (ex: 1.5x média de volume)" />
+            <button type="button" id="btn-ev-add-cond" class="pill-btn pill-dark">+ Adicionar condição</button>
+            </div>
+            <div id="ev-condicoes-lista" class="ev-lista"></div>
+            <div class="linha-ctl ev-valem"><span>As condições valem</span>
+            <select id="ev-logica" aria-label="As condições valem">
+              <option value="E">Todas ao mesmo tempo</option>
+              <option value="OU">Basta uma delas</option>
+            </select>
+            </div>
+            <p id="ev-resumo-ptbr" class="ev-resumo">Adicione uma condição para ver a regra em uma frase.</p>
+          </div>
+          <div class="passo">
+            <h4><i>2</i> Teste antes de confiar</h4>
+            <div class="linha-ctl">
+              <button type="button" id="btn-ev-testar-radar" class="pill-btn pill-orange">Quem atende hoje, na bolsa inteira</button>
+              <button type="button" id="btn-ev-testar-hist" class="pill-btn pill-dark">Quando aconteceu no passado</button>
+            </div>
+            <div id="ev-resultado-box"></div>
+          </div>
+          <div class="passo">
+            <h4><i>3</i> Guarde e seja avisado</h4>
+            <div class="add-form">
+              <select id="ev-canal" aria-label="Avisar por" data-label="Avisar por"><option value="app">Só aqui no app</option><option value="app+whatsapp">App e WhatsApp</option><option value="app+smtp">App e e-mail</option></select>
+              <input id="ev-email" type="email" class="hidden" data-label="E-mail" placeholder="voce@exemplo.com" aria-label="E-mail de destino">
+              <button type="button" id="btn-ev-salvar" class="pill-btn pill-dark">Salvar regra</button>
+              <button type="button" id="btn-ev-virar-alerta" class="pill-btn pill-orange">Me avisar quando acontecer</button>
+            </div>
+            <p class="muted passo-nota">O Carteirada confere a regra a cada minuto e avisa no máximo uma vez por hora. Se ela já estiver valendo agora, o primeiro aviso sai na hora. Para avisar por e-mail, <a href="#" onclick="irParaAba('alertas');return false">configure o e-mail em Alertas</a>.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-carteiras-teste" class="view">
+        <div class="card">
+          <div class="card-head-row">
+            <div><h3>Carteiras de teste</h3><div class="muted">Marque duas ou mais para comparar.</div></div>
+            <button id="btn-comparar-carteiras" class="pill-btn pill-dark" type="button">Comparar marcadas</button>
+          </div>
+          <div id="carteiras-lista-box"></div>
+          <div id="carteiras-comparacao-box"></div>
+          <div class="linha-ctl ct-acoes">
+            <form id="form-carteira-nova" data-recolher="Nova carteira" class="add-form">
+              <input name="nome" data-label="Nome" placeholder="ex.: Previdência Bazin" required />
+              <select name="tipo" data-label="Tipo">
+                <option value="simulada">Simulada</option>
+                <option value="real">Real</option>
+                <option value="modelo">Modelo</option>
+              </select>
+              <input name="capital_inicial" type="number" step="any" value="50000" data-label="Capital inicial (R$)" />
+              <select name="estrategia_id" id="sel-cart-estrategia" data-label="Segue o método"><option value="">Sem método fixo</option></select>
+              <input name="benchmark" value="IBOV" data-label="Comparar com" placeholder="IBOV, CDI..." />
+              <input type="hidden" name="itens_texto" />
+              <div class="ct-itens" id="ct-itens">
+                <div class="ct-itens-cab"><span>Ativo</span><span>Quantidade</span><span>Preço médio (R$)</span><span>Peso desejado (%)</span><span></span></div>
+                <div class="ct-itens-linhas"></div>
+                <button type="button" class="pill-btn pill-dark" id="btn-ct-mais">+ Adicionar ativo</button>
+              </div>
+              <button type="submit" class="pill-btn pill-orange">Criar carteira</button>
+            </form>
+            <form id="form-carteira-importar" data-recolher="Importar carteira" class="doc-form">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <input name="nome" placeholder="Nome ao importar" value="Carteira Importada" />
+                <select name="formato"><option value="json">JSON</option><option value="csv">CSV</option></select>
+                <button type="submit" class="pill-btn pill-dark">Importar carteira</button>
+              </div>
+              <textarea name="conteudo" rows="3" placeholder="Cole aqui o JSON ou CSV exportado (ticker,quantidade,preco_medio,peso_alvo_pct)"></textarea>
+            </form>
+          </div>
+          <div id="carteira-io-box"></div>
+        </div>
+        <div class="card">
+          <div class="card-head-row">
+            <div><h3>Rebalancear a sua carteira</h3><div class="muted">Mostra o que comprar e vender para voltar aos pesos escolhidos. É só simulação: nenhuma ordem é enviada.</div></div>
+          </div>
+          <form id="form-rebal" data-recolher="Simular rebalanceamento" class="add-form">
+            <select name="modo" data-label="Como rebalancear">
+              <option value="pesos_personalizados">Os pesos ideais que defini</option>
+              <option value="pesos_iguais">Pesos iguais</option>
+              <option value="novos_aportes">Só com o aporte novo, sem vender</option>
+              <option value="volatilidade">Menos peso no que balança mais</option>
+              <option value="contribuicao_risco">Cada ativo com o mesmo risco</option>
+              <option value="desvio_percentual">Só mexer no que saiu 5% do lugar</option>
+            </select>
+            <input name="novo_aporte" type="number" step="any" data-label="Aporte novo (R$)" placeholder="opcional" />
+            <button type="submit" class="pill-btn pill-orange">Simular rebalanceamento</button>
+          </form>
+          <div id="rebal-result"></div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 8: CENTRAL DE DIVIDENDOS, CALENDÁRIO, MOVS & RADAR B3 -->
+      <!-- ========================================================= -->
+      <section id="tab-dividendos" class="view">
+        <div class="card div-topo">
+          <div id="div-dashboard-box" class="muted">Carregando seus proventos...</div>
+        </div>
+
+        <div class="card cal-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Calendário de proventos</h3>
+              <p class="muted">Data-com e dia do pagamento de cada provento, da sua carteira ou da bolsa inteira.</p>
+            </div>
+            <div class="card-acoes" id="cal-acoes">
+              <button class="pill-btn pill-dark" id="btn-div-reload">Atualizar proventos</button>
+            </div>
+          </div>
+          <div class="cal-cabeca">
+            <div class="cal-nav">
+              <button class="icon-btn" id="cal-ant" aria-label="Mês anterior">‹</button>
+              <h3 id="cal-titulo">Calendário</h3>
+              <button class="icon-btn" id="cal-prox" aria-label="Próximo mês">›</button>
+              <button class="pill-btn pill-dark" id="cal-hoje">Hoje</button>
+            </div>
+            <div class="filter-pills" id="cal-escopo">
+              <button class="f-pill active" data-escopo="carteira">Minha carteira</button>
+              <button class="f-pill" data-escopo="bolsa">Toda a bolsa</button>
+            </div>
+          </div>
+          <div class="cal-legenda"><span><i class="cal-mk mk-com"></i>Data-com (último dia para ter a ação)</span><span><i class="cal-mk mk-pag"></i>Pagamento</span><span class="muted">Clique num dia para ver os detalhes</span></div>
+          <div id="div-calendario-box" class="cal-grade"></div>
+          <div id="cal-dia" class="cal-dia"></div>
+          <div id="provento-msg"></div>
+          <form id="form-provento-novo" class="add-form" data-recolher="Registrar provento manual" data-botao-em="#cal-acoes" data-ajuda="Para um provento que a memória da bolsa ainda não trouxe. Escolha o ativo: eu busco os últimos anúncios dele e preencho valor e datas para você conferir.">
+            <div class="pv-ativos gaveta-larga"><span>Da sua carteira</span><div id="pv-chips" class="pv-chips"></div></div>
+            <label class="fld fld-wide"><span>Ativo</span><input name="ticker" placeholder="ITUB4" required autocomplete="off" autocapitalize="characters" /></label>
+            <div id="pv-sugestoes" class="pv-sugestoes gaveta-larga" hidden></div>
+            <label class="fld fld-wide"><span>Tipo</span>
+              <select name="tipo_evento">
+                <option value="dividendo">Dividendo</option>
+                <option value="jcp">JCP</option>
+                <option value="rendimento_fii">Rendimento de FII</option>
+                <option value="rendimento_fiagro">Rendimento de Fiagro</option>
+                <option value="dividendo_internacional">Dividendo do exterior</option>
+                <option value="amortizacao">Amortização</option>
+              </select></label>
+            <label class="fld"><span>Valor por ação ou cota, em R$</span><input name="valor_por_ativo" type="number" step="any" min="0" placeholder="0,35" required inputmode="decimal" /></label>
+            <label class="fld"><span>Dia do pagamento</span><input name="data_pagamento" type="date" /></label>
+            <label class="fld"><span>Data-com (último dia com direito)</span><input name="data_com" type="date" /></label>
+            <label class="fld"><span>Data-ex (primeiro dia sem direito)</span><input name="data_ex" type="date" /></label>
+            <div id="pv-total" class="pv-total gaveta-larga" hidden></div>
+            <label class="fld fld-wide"><span>Situação</span>
+              <select name="status">
+                <option value="PAGAMENTO_ANUNCIADO">Anunciado, ainda não caiu</option>
+                <option value="PAGAMENTO_CONFIRMADO">Já caiu na conta</option>
+              </select></label>
+            <label class="fld fld-wide"><span>Onde você conferiu (opcional)</span><input name="evidencia_pagamento" placeholder="Extrato da corretora, aviso aos acionistas" autocomplete="off" /></label>
+            <button type="submit" class="pill-btn pill-orange">Salvar provento</button>
+          </form>
+        </div>
+
+        <div class="div-duas">
+          <div class="card bnp-card">
+            <div class="card-head-row">
+              <div>
+                <h3>Bola de neve</h3>
+                <p class="muted">Quanto a sua carteira vira reinvestindo os proventos, ano a ano. As premissas começam com os números da sua carteira e você ajusta todas.</p>
+              </div>
+            </div>
+            <div id="reinv-result"><p class="muted">Calculando a projeção…</p></div>
+            <form id="form-reinv" class="add-form" data-recolher="Ajustar premissas" data-ajuda="Projeção matemática: o resultado depende inteiramente destas premissas. Nenhuma delas é garantia.">
+              <label class="fld"><span>Capital inicial, em R$</span><input name="capital_inicial" type="number" step="any" min="0" value="10000" inputmode="decimal" /></label>
+              <label class="fld"><span>Aporte por mês, em R$</span><input name="aporte_mensal" type="number" step="any" min="0" value="500" inputmode="decimal" /></label>
+              <label class="fld"><span>Rendimento em proventos, % ao ano</span><input name="dy_anual_pct" type="number" step="any" min="0" value="8" inputmode="decimal" /></label>
+              <label class="fld"><span>Prazo, em anos (até 40)</span><input name="prazo_anos" type="number" min="1" max="40" value="10" inputmode="numeric" /></label>
+              <label class="fld"><span>Crescimento do provento, % ao ano</span><input name="crescimento_div_aa_pct" type="number" step="any" value="5" inputmode="decimal" /></label>
+              <label class="fld"><span>Valorização do preço, % ao ano</span><input name="variacao_cotacao_aa_pct" type="number" step="any" value="4" inputmode="decimal" /></label>
+              <label class="fld"><span>Inflação, % ao ano</span><input name="inflacao_aa_pct" type="number" step="any" value="4.5" inputmode="decimal" /></label>
+              <label class="fld"><span>Quanto do provento você reinveste, %</span><input name="reinvestimento_pct" type="number" step="any" min="0" max="100" value="100" inputmode="decimal" /></label>
+              <label class="fld"><span>Imposto sobre o provento, %</span><input name="tributacao_pct" type="number" step="any" min="0" max="100" value="0" inputmode="decimal" /></label>
+              <label class="fld"><span>Custo por compra, %</span><input name="custo_pct" type="number" step="any" min="0" value="0.05" inputmode="decimal" /></label>
+              <button type="submit" class="pill-btn pill-orange">Recalcular</button>
+            </form>
+          </div>
+          <div class="card trap-card">
+            <div class="card-head-row">
+              <div>
+                <h3>Armadilha de dividendos</h3>
+                <p class="muted">O dividendo alto se sustenta? Suas ações e fundos, do mais arriscado ao mais seguro.</p>
+              </div>
+            </div>
+            <div id="trap-result"></div>
+            <form id="form-trap" class="add-form" data-recolher="Auditar outro ativo">
+              <label class="fld fld-wide"><span>Código do ativo</span><input name="ticker" placeholder="PETR4, ITUB4, VGIA11" required autocomplete="off" autocapitalize="characters" /></label>
+              <button type="submit" class="pill-btn pill-orange">Auditar</button>
+            </form>
+          </div>
+        </div>
+
+      </section>
+
+      <section id="tab-lancamentos" class="view">
+        <div class="card mov-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Compras e vendas</h3>
+              <p class="muted">Tudo o que você comprou e vendeu, em ordem. É daqui que saem o preço médio, os proventos de cada data e o imposto.</p>
+            </div>
+            <div class="card-acoes" id="mov-acoes">
+              <label class="busca-campo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="mov-busca" type="search" placeholder="Filtrar por ativo" autocomplete="off" autocapitalize="characters" aria-label="Filtrar por ativo" /></label>
+              <label class="pill-btn b3-arquivo">Importar extrato da B3
+                <input type="file" id="mov-b3-arquivo" accept=".xlsx,.csv" hidden />
+              </label>
+            </div>
+          </div>
+          <p class="muted b3-dica">Extrato da B3: Área do Investidor → Extratos → <b>Negociação</b> (compras e vendas) e <b>Movimentação</b> (desdobramentos, grupamentos, bonificações) → baixar em Excel. Pode importar os dois e repetir: nada duplica.</p>
+          <div id="mov-b3-resultado"></div>
+          <form id="form-mov-nova" class="add-form" data-recolher="Lançar compra ou venda" data-ajuda="Compra e venda mudam a posição da carteira e recalculam o preço médio.">
+            <label class="fld"><span>Código do ativo</span><input name="ticker" placeholder="PETR4" required autocomplete="off" autocapitalize="characters" /></label>
+            <label class="fld"><span>Data</span><input name="data" type="date" required /></label>
+            <label class="fld fld-wide"><span>O que aconteceu</span>
+              <select name="tipo">
+                <option value="compra">Compra</option>
+                <option value="venda">Venda</option>
+                <option value="desdobramento">Desdobramento</option>
+                <option value="grupamento">Grupamento</option>
+                <option value="bonificacao">Bonificação</option>
+              </select></label>
+            <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" placeholder="100" required inputmode="decimal" /></label>
+            <label class="fld"><span>Preço por unidade, em R$</span><input name="preco_unitario" type="number" step="any" min="0" placeholder="32,50" inputmode="decimal" /></label>
+            <label class="fld fld-wide"><span>Observação (opcional)</span><input name="observacao" placeholder="Corretora, nota" autocomplete="off" /></label>
+            <button type="submit" class="pill-btn pill-orange">Lançar</button>
+          </form>
+          <form id="form-mov-csv" class="doc-form" data-recolher="Colar CSV" data-ajuda="Uma operação por linha, nesta ordem: ticker,data,tipo,quantidade,preco_unitario">
+            <label class="fld fld-wide"><span>Linhas do CSV</span><textarea name="csv" rows="8" placeholder="PETR4,2026-03-10,compra,100,32.50"></textarea></label>
+            <button type="submit" class="pill-btn pill-orange">Importar</button>
+          </form>
+          <div id="mov-lista-box" class="table-wrap" data-paginar="10"></div>
+        </div>
+
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 9: TERMINAL DE ANÁLISE TÉCNICA, CSV OHLCV & ESTUDOS   -->
+      <!-- ========================================================= -->
+      <section id="tab-descobertas" class="view">
+        <div class="card" id="radar-novidades-bar">
+          <div class="card-head-row">
+            <div><h3>Desde a sua última visita</h3><div id="novidades-detalhes" class="muted"></div></div>
+            <div class="linha-ctl">
+              <select id="novidades-janela" aria-label="Período">
+                <option value="ultima_visita">Última visita</option>
+                <option value="ontem">Ontem</option>
+                <option value="7d">7 dias</option>
+                <option value="30d">30 dias</option>
+                <option value="90d">90 dias</option>
+                <option value="6m">6 meses</option>
+                <option value="1a">1 ano</option>
+              </select>
+              <button id="btn-sync-memoria" class="pill-btn pill-dark">Atualizar a bolsa</button>
+            </div>
+          </div>
+          <div id="novidades-resumo"><span class="muted">Carregando...</span></div>
+        </div>
+
+        <div class="card" style="margin-bottom:18px">
+          <div class="card-head-row">
+            <div>
+              <h3>Descobertas</h3>
+              <div id="radar-intel-meta" class="muted">Varrendo a bolsa...</div>
+            </div>
+            <div class="filter-pills" id="radar-escopo-pills">
+              <button class="f-pill active" data-escopo="mercado">Todo o mercado</button>
+              <button class="f-pill" data-escopo="carteira">Minha carteira</button>
+              <button class="f-pill" data-escopo="fora_carteira">Fora da carteira</button>
+              <button class="f-pill" data-escopo="favoritos">Favoritos</button>
+            </div>
+          </div>
+
+          <div class="filter-pills" id="radar-cat-pills" style="margin:10px 0 14px">
+            <button class="f-pill active" data-rcat="descobertas">Descobertas</button>
+            <button class="f-pill" data-rcat="dividendos">Dividendos</button>
+            <button class="f-pill" data-rcat="assimetrias">Assimetrias</button>
+            <button class="f-pill" data-rcat="lobos">Lobos</button>
+            <button class="f-pill" data-rcat="atipicos">Técnicos</button>
+            <button class="f-pill" data-rcat="deterioracao">Deterioração</button>
+            <button class="f-pill" data-rcat="setores">Setores</button>
+            <button class="f-pill" data-rcat="favoritos">Favoritos</button>
+            <button class="f-pill" data-rcat="historico">Histórico</button>
+          </div>
+
+          <div class="linha-ctl radar-ctl">
+            <select id="radar-status-sel" aria-label="Situação do sinal">
+              <option value="ativos">Sinais ativos</option>
+              <option value="encerrados">Encerrados</option>
+              <option value="todos">Todos</option>
+            </select>
+            <label class="chk"><input type="checkbox" id="radar-agrupar-emissor" /> Juntar papéis da mesma empresa</label>
+            <select id="radar-por-pagina" hidden><option value="50" selected>50</option></select>
+          </div>
+
+          <div class="radar-split">
+            <div class="table-wrap" style="margin-top:0">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ativo</th>
+                    <th>O que encontramos</th>
+                    <th class="num">Preço</th>
+                    <th class="num">P/L</th>
+                    <th class="num">DY</th>
+                    <th class="num">Lentes</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-radar-intel"></tbody>
+              </table>
+            </div>
+            <div id="radar-detail-panel" class="radar-detail-panel">
+              <div class="muted">Clique numa linha para ver por que ela apareceu.</div>
+            </div>
+          </div>
+          <div class="paginador" id="radar-paginacao">
+            <button id="btn-radar-prev" type="button" class="pill-btn pill-dark">‹ Anterior</button>
+            <span id="radar-pag-info">Página 1 de 1</span>
+            <button id="btn-radar-next" type="button" class="pill-btn pill-dark">Próxima ›</button>
+          </div>
+        </div>
+
+      </section>
+      <section id="tab-radar-div" class="view">
+        <div class="card">
+          <div class="card-head-row">
+            <div>
+              <h3>Radar de dividendos da B3</h3>
+              <div class="muted">Quanto da bolsa já está com o dividendo conferido</div>
+            </div>
+            <button id="btn-radar-coletar" class="pill-btn pill-dark" type="button">Conferir mais ativos</button>
+          </div>
+          <div id="div-radar-cov" class="muted">Carregando...</div>
+          <form id="form-radar-filtros" class="radar-filtros sem-ficha">
+            <div class="rf-linha">
+              <select name="classe" aria-label="Classe">
+                <option value="">Tudo</option>
+                <option value="acao_br">Ações</option>
+                <option value="fii">FIIs</option>
+                <option value="fiagro">Fiagros</option>
+                <option value="outros">FI-Infra e ETF</option>
+              </select>
+              <label class="rf-ordem"><span>Ordenar por</span>
+              <select name="ranking" aria-label="Ordenar por">
+                <option value="dy_12m">Maior dividendo (DY 12 meses)</option>
+                <option value="desconto_bazin">Mais barata pelo preço-teto de Bazin</option>
+                <option value="menor_payout">Menor payout</option>
+                <option value="cobertura_caixa">Dividendo mais coberto pelo caixa</option>
+                <option value="maior_roe">Maior ROE</option>
+                <option value="maior_piotroski">Maior nota Piotroski</option>
+                <option value="menor_pl">Menor P/L</option>
+                <option value="menor_pvp">Menor P/VP</option>
+              </select></label>
+            </div>
+            <details class="filtros-mais"><summary>Mais filtros</summary>
+            <div class="filtros-mais-corpo">
+              <label class="fld"><span>Taxa de Bazin (%)</span><input name="taxa_bazin" type="number" step="any" value="6" /></label>
+              <label class="fld"><span>DY mínimo (%)</span><input name="dy_min" type="number" step="any" /></label>
+              <label class="fld"><span>Payout máximo (%)</span><input name="payout_max" type="number" step="any" /></label>
+              <label class="fld"><span>ROE mínimo (%)</span><input name="roe_min" type="number" step="any" /></label>
+              <label class="chk"><input type="checkbox" name="abaixo_preco_teto" value="1" /> Só abaixo do preço-teto</label>
+              <label class="chk"><input type="checkbox" name="apenas_validos" value="1" /> Só dado conferido</label>
+              <button type="submit" class="pill-btn pill-orange">Aplicar</button>
+              <label class="fld"><span>Guardar este filtro como</span><input id="inp-nome-filtro-div" placeholder="ex.: bancos baratos" /></label>
+              <button id="btn-salvar-filtro-div" type="button" class="pill-btn pill-dark">Salvar filtro</button>
+            </div></details>
+          </form>
+          <div id="div-filtros-salvos" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"></div>
+          <div id="div-radar-box" class="table-wrap" style="margin-top:10px" data-paginar="25"></div>
+        </div>
+      </section>
+      <section id="tab-ativo" class="view"></section>
+      <section id="tab-pregao" class="view">
+        <div class="pg-bar">
+          <div class="pg-status"><span id="pg-led" class="pg-led"></span><span id="pg-status-txt">Conectando…</span></div>
+          <div id="pg-chips" class="pg-chips"></div>
+          <form id="pg-add" class="pg-add" autocomplete="off">
+            <input id="pg-add-input" placeholder="Ticker, ex: VALE3" aria-label="Adicionar ticker" maxlength="12" />
+            <button class="pill-btn pill-dark" type="submit">Acompanhar</button>
+          </form>
+          <label class="pg-dia">Pregão
+            <select id="pg-dia"><option value="">Hoje</option></select>
+          </label>
+        </div>
+
+        <div id="pg-aviso" class="pg-aviso hidden" role="status" aria-live="polite"></div>
+        <div class="pg-board">
+          <div class="pg-quote">
+            <div class="pg-ticker" id="pg-ticker">—</div>
+            <div class="pg-last num" id="pg-last">—</div>
+            <div class="pg-var num" id="pg-var"></div>
+          </div>
+          <div class="pg-stats" id="pg-stats"></div>
+        </div>
+        <div class="pg-aggr" title="Agressão estimada pela regra do tick (o arquivo público não informa o lado agressor)">
+          <span class="pg-aggr-lbl">AGRESSÃO</span>
+          <div class="pg-aggr-track"><div id="pg-aggr-buy" class="pg-aggr-buy"></div></div>
+          <span id="pg-aggr-txt" class="pg-aggr-txt num"></span>
+        </div>
+
+        <div class="pg-grid">
+          <div class="card pg-chart-card">
+            <div class="card-head-row">
+              <h3>Gráfico</h3>
+              <div class="period-pills" id="pg-tf">
+                <button class="p-pill active" data-m="1">1 min</button>
+                <button class="p-pill" data-m="5">5 min</button>
+                <button class="p-pill" data-m="15">15 min</button>
+              </div>
+            </div>
+            <canvas id="pg-canvas" height="380"></canvas>
+          </div>
+          <div class="card pg-tt-card">
+            <div class="card-head-row"><h3>Negócios</h3><span class="muted" id="pg-tt-info"></span></div>
+            <div class="pg-tt-wrap">
+              <table class="pg-tt">
+                <thead><tr><th>Hora</th><th class="num">Preço</th><th class="num">Qtd</th><th class="num">Compra</th><th class="num">Venda</th></tr></thead>
+                <tbody id="pg-tt-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="pg-grid pg-grid-2">
+          <div class="card">
+            <div class="card-head-row"><h3>Saldo por corretora</h3><span class="muted">código B3 do participante</span></div>
+            <div class="pg-brokers">
+              <div><div class="pg-sub pos">Compradoras</div><table><tbody id="pg-buy"></tbody></table></div>
+              <div><div class="pg-sub neg">Vendedoras</div><table><tbody id="pg-sell"></tbody></table></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head-row"><h3>Volume por preço</h3><span class="muted">verde = compra · vermelho = venda (estimado)</span></div>
+            <div id="pg-perfil" class="pg-perfil"></div>
+          </div>
+        </div>
+        <p class="muted pg-fonte" id="pg-fonte"></p>
+      </section>
+
+      <section id="tab-imposto" class="view"><div id="ir-root" class="ir-root"></div></section>
+      <section id="tab-opcoes" class="view"><div id="opc-root" class="opc-root"></div></section>
+      <section id="tab-terminal" class="view">
+        <div class="card" style="margin-bottom:18px" id="term-card-principal">
+          <div class="card-head-row">
+            <div><h3>Terminal gráfico</h3><div id="term-meta" class="muted">Scroll = zoom no cursor · Arrastar = mover · Botão direito = criar alerta / replay / estratégia</div></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <input id="term-ticker" value="PETR4" style="width:90px" />
+              <select id="term-tf">
+                <option value="1D">1D</option>
+                <option value="1S">1S</option>
+                <option value="1M">1M</option>
+                <option value="1m">1m (Intradiário)</option>
+                <option value="5m">5m (Intradiário)</option>
+                <option value="15m">15m (Intradiário)</option>
+                <option value="1h">1h (Intradiário)</option>
+              </select>
+              <select id="term-tipo"><option value="candle">Candlestick</option><option value="heikin_ashi">Heikin-Ashi</option><option value="linha">Linha</option><option value="area">Área</option><option value="barras">OHLC</option></select>
+              <select id="term-escala" title="Escala do eixo Y">
+                <option value="linear">Linear</option>
+                <option value="log">Log</option>
+                <option value="percentual">Percentual (%)</option>
+              </select>
+              <select id="term-layout" title="Múltiplos gráficos sincronizados">
+                <option value="1">1 Gráfico</option>
+                <option value="2">2 Sincronizados</option>
+                <option value="4">4 Sincronizados</option>
+              </select>
+              <button id="btn-term-load" class="pill-btn pill-orange">Carregar</button>
+              <button id="btn-term-fullscreen" type="button" class="pill-btn pill-dark" title="Tela cheia">Tela cheia</button>
+            </div>
+          </div>
+          <div class="term-toolbar" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;font-size:12px">
+            <button type="button" class="f-pill active" data-draw-tool="cursor">Cursor</button>
+            <button type="button" class="f-pill" data-draw-tool="resistencia">Resistência</button>
+            <button type="button" class="f-pill" data-draw-tool="suporte">Suporte</button>
+            <button type="button" class="f-pill" data-draw-tool="linha_horizontal">Horizontal</button>
+            <button type="button" class="f-pill" data-draw-tool="linha_vertical">Vertical</button>
+            <button type="button" class="f-pill" data-draw-tool="linha_tendencia">Tendência</button>
+            <button type="button" class="f-pill" data-draw-tool="raio">Raio</button>
+            <button type="button" class="f-pill" data-draw-tool="canal_paralelo">Canal</button>
+            <button type="button" class="f-pill" data-draw-tool="retangulo">Retângulo</button>
+            <button type="button" class="f-pill" data-draw-tool="fibonacci">Fibonacci</button>
+            <button type="button" class="f-pill" data-draw-tool="texto">Texto</button>
+            <button type="button" class="f-pill" data-draw-tool="regua">Régua</button>
+            <span style="border-left:1px solid var(--border);height:16px;margin:0 2px"></span>
+            <button type="button" id="btn-term-autofit" class="pill-btn pill-dark" style="padding:4px 8px">Auto-fit</button>
+            <button type="button" id="btn-term-latest" class="pill-btn pill-dark" style="padding:4px 8px">Último</button>
+            <button type="button" id="btn-term-undo" class="pill-btn pill-dark" style="padding:4px 8px">Desfazer</button>
+            <button type="button" id="btn-term-redo" class="pill-btn pill-dark" style="padding:4px 8px">Refazer</button>
+            <input id="term-goto-date" type="date" title="Ir para data" style="padding:3px 6px;font-size:12px" />
+            <label style="display:flex;align-items:center;gap:3px"><input type="checkbox" id="chk-ind-sma" checked /> SMA</label>
+            <label style="display:flex;align-items:center;gap:3px"><input type="checkbox" id="chk-ind-ema" /> EMA</label>
+            <label style="display:flex;align-items:center;gap:3px"><input type="checkbox" id="chk-ind-bb" /> Bollinger</label>
+            <label style="display:flex;align-items:center;gap:3px"><input type="checkbox" id="chk-ind-vwap" /> VWAP</label>
+            <button type="button" id="btn-term-save-ws" class="pill-btn pill-dark" style="padding:4px 8px">Salvar workspace</button>
+          </div>
+          <div id="term-regua-readout" class="muted hidden" style="margin-bottom:6px;font-size:12px;color:var(--amber)"></div>
+          <canvas id="terminal-canvas" style="width:100%;height:380px;border-radius:10px;display:block"></canvas>
+          <div id="term-multi-grid" class="term-multi-grid hidden" style="margin-top:10px"></div>
+          <div id="term-ind-strip" class="muted" style="margin-top:10px;font-size:12px"></div>
+          <div id="term-desenhos-v33-box" style="margin-top:8px"></div>
+          <div id="term-padroes-box" style="margin-top:10px"></div>
+        </div>
+
+        <div class="bento-two" style="margin-bottom:18px">
+          <div class="card">
+            <h3>Importar candles (CSV)</h3>
+            <div class="muted" style="font-size:12px;margin-bottom:8px">Candles intradiários ficam em <code>candles_intradiarios</code> preservando horários e sem sobrescrever preços diários</div>
+            <form id="form-csv-ohlcv" data-recolher="Importar candles (CSV)" class="doc-form">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <input name="ticker" value="PETR4" placeholder="Ticker" required style="width:100px" />
+                <select name="timeframe">
+                  <option value="1m">1m (Intradiário)</option>
+                  <option value="5m">5m (Intradiário)</option>
+                  <option value="15m">15m (Intradiário)</option>
+                  <option value="1h">1h (Intradiário)</option>
+                  <option value="1D">1D (Diário)</option>
+                </select>
+                <input name="bolsa" value="B3" placeholder="Bolsa" style="width:80px" />
+                <input name="timezone" value="America/Sao_Paulo" placeholder="Timezone" style="width:155px" />
+                <button type="submit" class="pill-btn pill-orange">Importar CSV</button>
+              </div>
+              <textarea name="csv" rows="4" data-label="Dados CSV" placeholder="timestamp,abertura,maxima,minima,fechamento,volume&#10;2025-03-10 10:00:00,38.10,38.25,38.05,38.20,15000"></textarea>
+            </form>
+            <div id="csv-ohlcv-result" style="margin-top:8px"></div>
+          </div>
+
+          <div class="card">
+            <h3>Estudos salvos</h3>
+            <div class="muted" style="font-size:12px;margin-bottom:8px">Salve suportes, resistências, linhas de tendência e anotações persistidas por ativo</div>
+            <form id="form-estudo-novo" data-recolher="Salvar estudo" class="add-form">
+              <input name="nome" placeholder="Nome (ex: Suporte R$ 35)" required />
+              <select name="tipo">
+                <option value="linha_horizontal">Linha Horizontal</option>
+                <option value="suporte">Suporte</option>
+                <option value="resistencia">Resistência</option>
+                <option value="tendencia">Linha de Tendência</option>
+                <option value="anotacao">Anotação</option>
+              </select>
+              <input name="preco" type="number" step="any" placeholder="Preço referência" />
+              <input name="nota" placeholder="Nota técnica" />
+              <button type="submit" class="pill-btn pill-orange">Salvar estudo</button>
+            </form>
+            <div id="term-estudos-box" style="margin-top:10px"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head-row">
+            <h3>Radar técnico</h3>
+            <button id="btn-radar-tec" class="pill-btn pill-dark">Escanear mercado</button>
+          </div>
+          <div id="radar-tec-box" class="table-wrap" style="margin-top:10px"></div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 10: BACKTESTING, COMPARADOR, TRADING VIRTUAL & REPLAY -->
+      <!-- ========================================================= -->
+      <section id="tab-simulacao" class="view">
+        <div class="card" style="margin-bottom:18px">
+          <h3>Backtest</h3>
+          <div class="muted" style="font-size:12px;margin-bottom:8px">TWR ajustado por fluxos externos, XIRR, 24 estratégias reais e taxas históricas (Selic/IPCA)</div>
+          <form id="form-backtest" class="add-form" style="margin-top:8px">
+            <input name="tickers" value="PETR4,VALE3,ITUB4,WEGE3" placeholder="Tickers separados por vírgula" />
+            <select name="regra" id="sel-bt-regra">
+              <option value="buy_and_hold">Buy and Hold</option>
+              <option value="equal_weight">Equal Weight (1/N)</option>
+              <option value="momentum">Momentum</option>
+              <option value="risk_parity">Risk Parity</option>
+              <option value="min_variance">Minimum Variance</option>
+              <option value="dca">Dollar Cost Averaging (DCA)</option>
+              <option value="value_graham">Value Investing (Graham)</option>
+              <option value="quality_buffett">Quality Investing (Buffett)</option>
+              <option value="growth_lynch">Growth Investing (Lynch)</option>
+              <option value="dividend_bazin">Dividend Investing (Bazin)</option>
+              <option value="acumulacao_barsi">Acumulação (Barsi/BESST)</option>
+              <option value="magic_formula">Magic Formula (Greenblatt)</option>
+              <option value="all_weather">All Weather (Dalio)</option>
+              <option value="permanent_portfolio">Permanent Portfolio</option>
+              <option value="barbell_taleb">Barbell (Taleb)</option>
+              <option value="contrarian">Contrarian</option>
+              <option value="small_caps">Small Caps</option>
+              <option value="deep_value">Deep Value (NCAV)</option>
+              <option value="dividend_growth">Dividend Growth</option>
+              <option value="factor_investing">Factor Investing</option>
+              <option value="carteira_60_40">Carteira 60/40</option>
+              <option value="dogs_of_the_dow">Dogs of the Dow</option>
+              <option value="can_slim">CAN SLIM</option>
+              <option value="coffee_can">Coffee Can</option>
+              <option value="cruzamento_medias">Cruzamento SMA 20/50</option>
+            </select>
+            <input name="capital_inicial" type="number" step="any" value="10000" placeholder="Capital R$" style="width:110px" />
+            <input name="aporte_mensal" type="number" step="any" value="0" placeholder="Aporte mensal R$" style="width:120px" />
+            <input name="retirada_mensal" type="number" step="any" value="0" placeholder="Retirada mensal R$" style="width:125px" />
+            <input name="rebalanceamento_dias" type="number" value="63" placeholder="Rebal (dias)" style="width:100px" />
+            <input name="custo_pct" type="number" step="any" value="0.05" placeholder="Custo %" style="width:85px" />
+            <input name="slippage_pct" type="number" step="any" value="0.05" placeholder="Slippage %" style="width:90px" />
+            <input name="d_ini" type="date" title="Data inicial (opcional)" />
+            <input name="d_fim" type="date" title="Data final (opcional)" />
+            <button type="submit" class="pill-btn pill-orange">Executar Backtest</button>
+            <button type="button" id="btn-comparador" class="pill-btn pill-dark">Comparar + 9 Benchmarks</button>
+          </form>
+          <div id="backtest-result" style="margin-top:12px"></div>
+        </div>
+        <div class="bento-two">
+          <div class="card">
+            <h3>Operações virtuais</h3>
+            <form id="form-ordem-v" class="add-form" style="margin-top:8px">
+              <input name="ticker" value="PETR4" placeholder="Ticker" required />
+              <select name="lado"><option value="COMPRA">Compra</option><option value="VENDA">Venda</option></select>
+              <select name="horizonte"><option value="swing">Swing Trade</option><option value="day">Day Trade</option><option value="position">Position</option></select>
+              <input name="quantidade" type="number" value="100" placeholder="Qtd" required />
+              <input name="preco_ordem" type="number" step="any" placeholder="Preço (vazio = mercado)" />
+              <input name="stop_loss" type="number" step="any" placeholder="Stop Loss" />
+              <input name="stop_gain" type="number" step="any" placeholder="Stop Gain" />
+              <button type="submit" class="pill-btn pill-orange">Simular Ordem</button>
+            </form>
+            <div id="trading-conta-box" style="margin-top:10px"></div>
+          </div>
+          <div class="card">
+            <h3>Replay</h3>
+            <div class="muted" style="font-size:12px;margin-bottom:6px">Timeframe intradiário (1m..1h) lê exclusivamente de <code>candles_intradiarios</code></div>
+            <form id="form-replay" class="add-form" style="margin-top:8px">
+              <input name="ticker" value="PETR4" placeholder="Ticker" required style="width:95px" />
+              <select name="timeframe">
+                <option value="1D">1D (Diário)</option>
+                <option value="1m">1m (Intradiário)</option>
+                <option value="5m">5m (Intradiário)</option>
+                <option value="15m">15m (Intradiário)</option>
+                <option value="1h">1h (Intradiário)</option>
+              </select>
+              <input data-label="Início" name="data_inicio" type="date" value="2024-01-02" />
+              <input data-label="Fim" name="data_fim" type="date" value="2025-12-31" />
+              <input name="capital_inicial" type="number" value="100000" placeholder="Capital R$" style="width:110px" />
+              <button type="submit" class="pill-btn pill-orange">Iniciar Replay</button>
+            </form>
+            <div id="replay-box" style="margin-top:10px"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 11: CENTRAL DE ALERTAS, SMTP, WHATSAPP SIMULADO & FILA -->
+      <!-- ========================================================= -->
+      <section id="tab-alertas" class="view">
+        <div class="av-canais" id="av-canais"></div>
+        <div class="av-meio">
+          <div class="card av-avisos">
+            <div class="card-head-row">
+              <h3>Seus avisos</h3>
+              <div class="card-acoes">
+                <button type="button" class="pill-btn" id="btn-avaliar-alertas">Conferir agora</button>
+                <button type="button" class="pill-btn pill-orange" id="av-criar">Criar aviso</button>
+              </div>
+            </div>
+            <div id="av-regras"></div>
+          </div>
+          <div class="card av-robo">
+            <div class="card-head-row"><h3>Fale com o robô</h3><span class="av-nota">aqui e no WhatsApp é a mesma conversa</span></div>
+            <div class="av-conversa" id="av-conversa" aria-live="polite"></div>
+            <div class="av-sugestoes" id="av-sugestoes"></div>
+            <form class="av-envio sem-ficha sem-polir" id="av-envio" autocomplete="off">
+              <input name="texto" aria-label="Mensagem para o robô" placeholder="comprei 10 PETR4 a 40,50" maxlength="400">
+              <button type="submit" class="pill-btn pill-orange">Enviar</button>
+            </form>
+          </div>
+        </div>
+        <div class="card av-registro">
+          <div class="card-head-row">
+            <div class="lc-tipo av-troca" id="av-troca"><button type="button" class="active" data-av-lista="disparos">O que disparou</button><button type="button" data-av-lista="envios">O que foi enviado</button></div>
+            <button type="button" class="pill-btn" id="av-enviar-fila">Enviar o que está na fila</button>
+          </div>
+          <div id="alertas-box"></div>
+          <div id="alertas-fila-box" class="table-wrap" hidden></div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 12: METAS — SIMULADOR ESFORÇO × TEMPO × RETORNO (E6)  -->
+      <!-- ========================================================= -->
+      <section id="tab-metas" class="view">
+        <div class="card mt-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Quando você chega lá</h3>
+              <p class="muted">A data em que você bate cada meta, em três cenários de retorno, e o que encurta o caminho.</p>
+            </div>
+          </div>
+          <div id="metas-lista" class="mt-metas"></div>
+          <div id="metas-resultado-box"><p class="muted">Calculando a sua meta…</p></div>
+          <form id="form-metas-sim" data-recolher="Ajustar esta meta" data-ajuda="Diga aonde quer chegar e com quanto conta por mês. O resto são premissas: mexa só no que fizer sentido para você.">
+            <label class="fld fld-wide"><span>Nome da meta</span><input name="nome" maxlength="40" placeholder="Casa própria, aposentadoria, reserva" autocomplete="off" /></label>
+            <label class="fld fld-wide"><span>O que você quer</span><select name="objetivo">
+                <option value="valor">Juntar um valor</option>
+                <option value="renda">Viver de renda</option>
+              </select>
+            </label>
+            <label class="fld so-valor fld-wide"><span>Quanto quer juntar, em R$</span><input name="meta" type="number" step="any" min="1" value="100000" /></label>
+            <label class="fld so-renda fld-wide"><span>Quanto quer receber por mês, em R$</span><input name="renda_mensal_desejada" type="number" step="any" min="1" value="3000" /></label>
+            <label class="fld"><span>Quanto você já tem, em R$</span><input name="capital_inicial" type="number" step="any" min="0" value="10000" /></label>
+            <label class="fld"><span>Aporte por mês, em R$</span><input name="aporte_mensal" type="number" step="any" min="0" value="1000" /></label>
+            <label class="fld"><span>Aporte aumenta por ano, em %</span><input name="crescimento_aporte_aa_pct" type="number" step="any" value="0" /></label>
+            <label class="fld"><span>Prazo desejado, em anos</span><input name="prazo_desejado_anos" type="number" step="any" min="0" placeholder="ex.: 10" /></label>
+            <label class="fld"><span>Retorno esperado por ano, em %</span><input name="taxa_anual_pct" type="number" step="any" value="10" /></label>
+            <label class="fld"><span>Inflação por ano, em %</span><input name="inflacao_anual_pct" type="number" step="any" value="4.5" /></label>
+            <label class="fld fld-wide"><span>Como mostrar os valores</span><select name="modo_retorno">
+                <option value="real">Em dinheiro de hoje (desconta a inflação)</option>
+                <option value="nominal">Em valor da época (sem descontar)</option>
+              </select>
+            </label>
+            <label class="fld"><span>Proventos por ano, em %</span><input name="dy_carteira_pct" type="number" step="any" min="0" value="7" /></label>
+            <label class="fld"><span>Queda de proventos, em %</span><input name="corte_dividendo_pct" type="number" step="any" min="0" max="100" value="30" /></label>
+            <label class="fld fld-wide"><span>Testar um aporte a mais por mês, em R$</span><input name="aporte_extra_simulado" type="number" step="any" min="0" value="250" /></label>
+            <button type="submit" class="pill-btn pill-orange">Recalcular</button>
+          </form>
+        </div>
+
+        <div class="mt-duas">
+          <div class="card mt-renda-card">
+            <div class="card-head-row"><div>
+              <h3>A renda quando chegar lá</h3>
+              <p class="muted">Quanto o patrimônio da meta paga por mês, e de quem vem a sua renda hoje.</p>
+            </div></div>
+            <div id="metas-div-obs-box"></div>
+          </div>
+          <div class="card mt-horas-card">
+            <div class="card-head-row"><div>
+              <h3>Vale o tempo que você gasta?</h3>
+              <p class="muted">Compara escolher ativos por conta própria com deixar o mesmo dinheiro num índice, e mostra quanto cada hora sua rendeu.</p>
+            </div></div>
+            <div id="metas-horas-box"></div>
+            <form id="form-metas-horas" data-recolher="Ajustar a comparação" data-ajuda="Informe quanto tempo você dedica e o retorno que teve. A comparação usa o mesmo capital e os mesmos aportes dos dois lados.">
+              <label class="fld"><span>Horas por semana</span><input name="horas_por_semana" type="number" step="any" min="0" value="4" /></label>
+              <label class="fld"><span>Período, em meses</span><input name="meses_periodo" type="number" min="1" value="12" /></label>
+              <label class="fld"><span>Capital no início, em R$</span><input name="capital_inicial" type="number" step="any" min="0" value="50000" /></label>
+              <label class="fld"><span>Aporte por mês, em R$</span><input name="aporte_mensal" type="number" step="any" min="0" value="1000" /></label>
+              <label class="fld"><span>Sua carteira por ano, em %</span><input name="retorno_carteira_anual_pct" type="number" step="any" value="14" /></label>
+              <label class="fld"><span>Índice por ano, em %</span><input name="retorno_benchmark_anual_pct" type="number" step="any" value="11" /></label>
+              <button type="submit" class="pill-btn pill-orange">Comparar</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- ABA 6: NOTÍCIAS                                           -->
+      <!-- ========================================================= -->
+      <section id="tab-agora" class="view">
+        <div class="card agora-card">
+          <div class="card-head-row">
+            <div>
+              <h3>O que cada cenário faria com a sua carteira</h3>
+              <p class="muted">Cruza a sua carteira com choques já vividos (petróleo, dólar, juros, bolsa) e com o que está em pauta hoje. Não é previsão: é quanto cada cenário mexeria no seu patrimônio, ativo por ativo. Clique num cenário para abrir.</p>
+            </div>
+          </div>
+          <div id="agora-body">Carregando simulação...</div>
+          <form id="form-choque" data-recolher="Montar meu próprio choque" data-ajuda="Preencha só o que você quer testar. Deixe em branco o que não muda." class="add-form">
+            <label class="fld"><span>Petróleo (Brent), em %</span><input name="brent_pct" type="number" step="any" placeholder="40" inputmode="decimal" /></label>
+            <label class="fld"><span>Dólar, em %</span><input name="dolar_pct" type="number" step="any" placeholder="15" inputmode="decimal" /></label>
+            <label class="fld"><span>Selic, em pontos percentuais</span><input name="selic_pp" type="number" step="any" placeholder="2" inputmode="decimal" /></label>
+            <label class="fld"><span>Ibovespa, em %</span><input name="ibov_pct" type="number" step="any" placeholder="-20" inputmode="decimal" /></label>
+            <label class="fld"><span>S&amp;P 500, em %</span><input name="sp500_pct" type="number" step="any" placeholder="-25" inputmode="decimal" /></label>
+            <label class="fld"><span>Minério de ferro, em %</span><input name="minerio_pct" type="number" step="any" placeholder="-30" inputmode="decimal" /></label>
+            <label class="fld fld-wide"><span>Juros dos EUA de 10 anos, em pontos-base (100 = 1 ponto percentual)</span><input name="us10y_bps" type="number" step="any" placeholder="100" inputmode="decimal" /></label>
+            <button type="submit" class="pill-btn pill-orange">Simular choque</button>
+          </form>
+        </div>
+        <div class="card ia-card">
+          <div class="card-head-row">
+            <div>
+              <h3>Perguntar à sua IA</h3>
+              <p class="muted">Opcional: usa a IA que você conectou em Ajustes, com a sua carteira e estes cenários como contexto.</p>
+            </div>
+          </div>
+          <div class="ia-row">
+            <input id="ia-pergunta" placeholder="Ex.: se o petróleo disparar hoje, qual é o ponto mais frágil da minha carteira?" />
+            <button id="btn-ia-enviar" class="pill-btn pill-orange">Analisar</button>
+          </div>
+          <div id="ia-resposta" class="ia-resposta hidden"></div>
+        </div>
+      </section>
+      <section id="tab-config" class="view">
+        <div id="cx-tela" class="cx-tela"></div>
+      </section>
+      <section id="tab-pedagio" class="view">
+        <div id="pd-tela" class="pd-tela"></div>
+      </section>
+      <section id="tab-noticias" class="view">
+        <div class="card">
+          <div class="card-head-row">
+            <div>
+              <h3>Notícias</h3>
+              <p class="muted">Chegam sozinhas a cada 15 minutos: economia, política que mexe com o mercado, mundo e os papéis da sua carteira.</p>
+            </div>
+            <div class="filter-pills">
+              <button class="f-pill active" data-cat="todas">Todas</button>
+              <button class="f-pill" data-cat="brasil">Brasil</button>
+              <button class="f-pill" data-cat="politica">Política</button>
+              <button class="f-pill" data-cat="mundo">Mundo</button>
+              <button class="f-pill" data-cat="ativo">Minha carteira</button>
+            </div>
+          </div>
+          <div id="noticias-list" class="news-list"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- MODAL: RAIO-X INDIVIDUAL COMPLETO DE QUALQUER ATIVO B3 (V3.2) -->
+  <div id="modal-raiox" class="modal hidden">
+    <div class="modal-card modal-lg" style="max-width:1020px;max-height:90vh;overflow-y:auto">
+      <div class="modal-head">
+        <h2 id="raiox-titulo">Raio-X do Ativo</h2>
+        <button class="btn-close" data-close="modal-raiox">✕</button>
+      </div>
+      <div id="raiox-body">Carregando raio-X completo...</div>
+    </div>
+  </div>
+
+  <script src="/fluido.js"></script>
+  <script src="/terminal_chart.js"></script>
+  <script src="/app.js"></script>
+  <script src="/pregao.js"></script>
+  <script src="/ativo.js"></script>
+  <script src="/renda.js"></script>
+  <script src="/carteira.js"></script>
+  <script src="/opcoes.js"></script>
+  <script src="/panteao.js"></script>
+  <script src="/imposto.js"></script>
+  <script src="/avisos.js"></script>
+  <script src="/conexoes.js"></script>
+  <script src="/boasvindas.js"></script>
+  <script src="/sincronia.js"></script>
+</body>
+</html>
