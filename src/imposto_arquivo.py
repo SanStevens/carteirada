@@ -75,7 +75,11 @@ def montar_pacote(ano: int) -> tuple[bytes, str]:
          ["Rendimentos Isentos e Não Tributáveis", "Ganho com FI-Infra", _n(ri.get("ganho_fi_infra"))],
          ["Rendimentos Sujeitos à Tributação Exclusiva", "Juros sobre capital próprio, líquido", _n(te.get("jcp_liquido"))],
          ["Rendimentos Sujeitos à Tributação Exclusiva", "Juros sobre capital próprio, bruto", _n(te.get("jcp_bruto"))],
-         ["Rendimentos Sujeitos à Tributação Exclusiva", "IR retido na fonte sobre o JCP", _n(te.get("jcp_irrf"))]])
+         ["Rendimentos Sujeitos à Tributação Exclusiva", "IR retido na fonte sobre o JCP", _n(te.get("jcp_irrf"))]]
+        + ([["Rendimentos Tributáveis do Exterior", "Dividendos de BDR (" + ", ".join(ex["papeis"]) + "), confira no informe", _n(ex.get("bdr_dividendos"))]]
+           if (ex := (dec or {}).get("tributaveis_exterior") or {}).get("bdr_dividendos") else [])
+        + ([["A conferir no informe", "Proventos de ETF e outros (" + ", ".join(ac["papeis"]) + "), o tratamento depende do fundo", _n(ac.get("valor"))]]
+           if (ac := (dec or {}).get("a_conferir") or {}).get("valor") else []))
 
     meses = (ap or {}).get("meses") or []
     linhas_rv, linhas_darf = [], []
@@ -123,6 +127,14 @@ def montar_pacote(ano: int) -> tuple[bytes, str]:
     zerados = [b for b in bens if not (b.get("situacao_atual") or 0) > 0 and (b.get("situacao_anterior") or 0) > 0]
     bens_linhas = lambda lista: [[b.get("ticker"), f'{b.get("grupo") or "conferir"} · {b.get("codigo") or "conferir"}', b.get("cnpj") or "—",
                                   b.get("discriminacao") or "", _brl(b.get("situacao_anterior")), _brl(b.get("situacao_atual"))] for b in lista]
+    ex, ac = (dec or {}).get("tributaveis_exterior") or {}, (dec or {}).get("a_conferir") or {}
+    extras_html = ""
+    if ex.get("bdr_dividendos"):
+        extras_html += ("<h2>Rendimentos Tributáveis do Exterior</h2>" + tabela(["Linha", "Valor"], [[
+            "Dividendos de BDR (" + ", ".join(ex["papeis"]) + "), tributável: confira no informe da corretora", _brl(ex["bdr_dividendos"])]], {1}))
+    if ac.get("valor"):
+        extras_html += ("<h2>A conferir no informe</h2>" + tabela(["Linha", "Valor"], [[
+            "Proventos de ETF e outros (" + ", ".join(ac["papeis"]) + "): o tratamento depende do tipo de fundo", _brl(ac["valor"])]], {1}))
     rel = f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Imposto do investidor · {ano}</title>
 <style>
   body {{ font: 13px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #111; max-width: 960px; margin: 32px auto; padding: 0 24px; }}
@@ -152,6 +164,7 @@ def montar_pacote(ano: int) -> tuple[bytes, str]:
         ["Ganho com ações em meses com vendas até R$ 20 mil", _brl(ri.get("ganho_acoes_ate_20mil"))], ["Ganho com FI-Infra", _brl(ri.get("ganho_fi_infra"))]], {1})}
 <h2>Rendimentos Sujeitos à Tributação Exclusiva</h2>
 {tabela(["Linha", "Valor"], [["Juros sobre capital próprio, líquido", _brl(te.get("jcp_liquido"))], ["Bruto", _brl(te.get("jcp_bruto"))], ["IR retido na fonte", _brl(te.get("jcp_irrf"))]], {1})}
+{extras_html}
 <h2>Renda Variável, mês a mês</h2>
 {tabela(["Mês", "Comuns", "Day trade", "FII", "Imposto do mês", "DARF"],
         [[_mes(m["mes"]), _brl(((m.get("categorias") or {}).get("comum") or {}).get("resultado")), _brl(((m.get("categorias") or {}).get("day_trade") or {}).get("resultado")),

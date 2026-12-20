@@ -78,8 +78,86 @@ def _preco_no_dia(tk: str, dia: str) -> float | None:
         return None
 
 
-def completar(movs: list[dict], eventos: list[dict] | None = None, preco=None, hoje: date | None = None) -> list[dict]:
-    """Livro + eventos que faltam (+ venda da fração em leilão). Não mexe nos movimentos de origem."""
+def amortizacoes_da_bolsa(tickers: list[str], conn=None) -> list[dict]:
+    """Amortizações de FII/Fiagro (capital devolvido por cota), uma por data ex."""
+    if not tickers:
+        return []
+    import bolsa_historica as bh
+    fechar = conn is None
+    conn = conn or bh.conectar()
+    try:
+        marcas = ",".join("?" * len(tickers))
+        linhas = conn.execute(
+            f"SELECT ticker, data_ex, valor, fonte FROM evento WHERE ticker IN ({marcas}) AND tipo = 'amortizacao' "
+            f"AND valor > 0 AND COALESCE(fonte, '') != 'inferido' ORDER BY ticker, data_ex, fonte", tickers).fetchall()
+    finally:
+        if fechar:
+            conn.close()
+    saida, vistos = [], set()
+    for tk, dex, valor, fonte in linhas:
+        if not dex or (tk, dex) in vistos:
+            continue
+        vistos.add((tk, dex))
+        saida.append({"ticker": tk, "data": _iso(dex), "valor": float(valor), "fonte": fonte or ""})
+    return saida
+
+
+def _custos_de_bonificacao() -> dict[str, list[tuple[str, float]]]:
+    """Custo por ação das bonificações, como a pessoa informou (vem no aviso aos acionistas da empresa)."""
+    try:
+        from db import conectar
+        with conectar() as c:
+            out: dict[str, list[tuple[str, float]]] = {}
+            for tk, d, v in c.execute("SELECT ticker, data, custo_por_acao FROM custo_bonificacao"):
+                out.setdefault(str(tk).upper(), []).append((d, float(v)))
+            return out
+    except Exception:
+        return {}
+
+
+def completar(movs: list[dict], eventos: list[dict] | None = None, preco=None, hoje: date | None = None,
+              amortizacoes: list[dict] | None = None, custos_bonificacao: dict | None = None) -> list[dict]:
+    """Livro + o que muda quantidade ou custo e o extrato de Negociação não traz: grupamento, desdobramento,
+    bonificação (com o custo que a empresa atribui, quando informado), venda da fração em leilão e amortização de
+    fundo (devolve capital: diminui o custo). Não mexe nos movimentos de origem."""
+    if not movs:
+        return movs
+    hoje = hoje or date.today()
+    saida = list(_completar_quantidade(movs, eventos=eventos, preco=preco, hoje=hoje))   # cópia: a lista de quem chamou não muda
+    primeiro: dict[str, str] = {}
+    for m in movs:
+        if m["tipo"] in ("compra", "bonificacao"):
+            tk = m["ticker"].upper()
+            primeiro[tk] = min(primeiro.get(tk, "9999"), m["data"][:10])
+    if amortizacoes is None:
+        try:
+            amortizacoes = amortizacoes_da_bolsa(sorted(primeiro))
+        except Exception:
+            amortizacoes = []
+    ja_no_livro = {(m["ticker"].upper(), m["data"][:10]) for m in movs if m["tipo"] == "amortizacao"}
+    seq = -100000
+    for a in amortizacoes:
+        tk = a["ticker"].upper()
+        if tk in primeiro and primeiro[tk] < a["data"] <= hoje.isoformat() and (tk, a["data"]) not in ja_no_livro:
+            seq -= 1
+            saida.append({"id": seq, "ticker": tk, "data": a["data"], "tipo": "amortizacao", "quantidade": 0.0,
+                          "preco_unitario": a["valor"], "valor_total": 0.0, "sintetico": True,
+                          "nota": f"{tk}: amortização de R$ {_n(round(a['valor'], 4))} por cota em {_br(a['data'])}: capital devolvido, "
+                                  "abatido do custo das cotas (memória da bolsa)."})
+    custos = _custos_de_bonificacao() if custos_bonificacao is None else custos_bonificacao
+    if custos:
+        com_custo = []
+        for m in saida:
+            if m["tipo"] == "bonificacao" and not float(m.get("valor_total") or 0) and not float(m.get("preco_unitario") or 0):
+                achado = next((v for d, v in custos.get(m["ticker"].upper(), []) if _dias(d, m["data"]) <= JANELA_DIAS), None)
+                if achado:
+                    m = {**m, "preco_unitario": achado, "valor_total": round(float(m["quantidade"] or 0) * achado, 4), "custo_informado": True}
+            com_custo.append(m)
+        saida = com_custo
+    return saida
+
+
+def _completar_quantidade(movs: list[dict], eventos: list[dict] | None = None, preco=None, hoje: date | None = None) -> list[dict]:
     if not movs:
         return movs
     hoje = hoje or date.today()

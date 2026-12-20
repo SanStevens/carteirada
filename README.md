@@ -66,6 +66,7 @@ Não precisa de `pip`, `npm` nem conta em lugar nenhum: é só o Python que já 
 
 ## Atualizações
 
+- **20/12/2026 · Imposto pela regra de cada papel.** As regras da Receita por tipo de papel (ação, unit, FII, Fiagro, FI-Infra, ETF, BDR, direito de subscrição, opção) ficaram numa tabela só, que a apuração, a declaração e o pacote para baixar leem. Day trade agora é só no mesmo dia na mesma corretora: quem vende numa corretora e compra na outra no mesmo dia faz operação comum, com isenção e preço médio certos (o extrato da B3 passa a guardar a corretora; reimportar completa as linhas antigas). Amortização de FII e Fiagro abate o custo das cotas, o que evita prejuízo inventado na venda. Direito de subscrição recebido e vendido entra com custo zero, a 15%, sem a isenção de R$ 20 mil. Bonificação ganha um card para informar o custo por ação que a empresa atribui, que soma ao preço médio. Na declaração, dividendo de BDR sai dos isentos e vai para Rendimentos Tributáveis do Exterior, provento de ETF fica em "a conferir", e Fiagro e BDR ganham os códigos de Bens e Direitos (07·02 e 04·04).
 - **20/12/2026 · Importação sem dobrar e imposto sem prejuízo inventado.** Importar os dois extratos da B3 (Negociação e Movimentação) ou colar o mesmo CSV de novo não dobra mais a posição: compra e venda contam pela soma do dia no papel. Quem digitou a carteira à mão e depois importa o extrato fica com as compras do extrato, e a data informada vale só para o que veio antes dele. A fração que a B3 leiloa entra com o preço do leilão em vez de R$ 0 (que virava prejuízo e baixava o imposto devido). Dividendo acima de R$ 50 mil no mês da mesma empresa retém 10% nas três telas, como manda a Lei 15.270/2025. O CSV aceita as linhas sem cabeçalho, como a tela pede, e mostra o que entrou. Liquidação de antes de 27/05/2019 volta 3 pregões (era D+3). A cotação da sua chave de API não some quando ela falha numa rodada.
 - **19/12/2026 · Proventos, imposto e carteira na mesma conta.** Quem digita a carteira à mão agora diz desde quando tem cada papel (no cadastro, ou depois, pelo card "Faltam as datas" em Proventos e em Imposto) e a posição entra no histórico com essa data, já contando desdobramentos e bonificações do caminho; a explicação fica escrita na própria linha do histórico. Adicionar um papel que já está na carteira soma na posição em vez de criar outra linha. A aba Proventos, a aba Imposto e o card da carteira passaram a ler a mesma lista de pagamentos e a contar a mesma quantidade em cada data de corte: Fiagro e FII que uma das fontes parou de atualizar voltaram a aparecer nas três, dois pagamentos no mesmo dia não se sobrepõem mais e o card mostra o que caiu na conta nos últimos 12 meses. O imposto diz se a posição veio do extrato da B3 ou de uma data informada, e usa os proventos já baixados enquanto a memória da bolsa não termina. O JCP pago a partir de 2026 retém 17,5% em todas as telas (Lei Complementar 224/2025).
 - **19/12/2026 · Casa arrumada para abrir.** A primeira sincronização da bolsa caiu de 20 para 10 minutos: os proventos e desdobramentos agora são coletados por três operários ao mesmo tempo, com freio se a fonte reclamar. O gráfico do patrimônio termina no mesmo número do topo da tela, e quando uma fonte atrasa um dia o app completa o último pregão pelo arquivo oficial da B3. Uma fonte com endereço fora do ar não trava mais a tela por 20 segundos. O que não veio na primeira tentativa é buscado de novo sozinho. Os [Termos de uso](./TERMOS.md) e a [Política de privacidade](./PRIVACIDADE.md) abrem dentro do app, na primeira tela e em **Conexões › Termos e privacidade**. A carteira de exemplo só é criada uma vez.
@@ -201,7 +202,7 @@ Para usar a sua carteira de verdade: **Carteira › Compras e vendas › Importa
 | --- | --- |
 | `python3 iniciar.py` | Abre o Carteirada e o navegador. |
 | `python3 app.py` | Só o servidor, sem abrir o navegador. |
-| `python3 -m unittest discover -s tests` | Roda os 336 testes, cada um com banco próprio. |
+| `python3 -m unittest discover -s tests` | Roda os 346 testes, cada um com banco próprio. |
 | `npm install --prefix whatsapp` | Instala a biblioteca do WhatsApp (opcional). |
 | `node ferramentas/qr_pix.mjs` | Gera de novo o QR do Pix da tela de Pedágio, se você trocar a chave. |
 
@@ -241,7 +242,7 @@ Ao instalar ou usar o Carteirada você concorda com os [Termos de uso](./TERMOS.
 | --- | --- | --- |
 | [gitleaks](https://github.com/gitleaks/gitleaks) | Senhas, chaves e tokens no código e em todo o histórico do git | ✅ Nenhum segredo real. Um aviso falso: o nome do serviço usado no cofre do sistema |
 | [Trivy](https://github.com/aquasecurity/trivy) | Dependências com falha conhecida e segredos | ✅ 0 vulnerabilidades nas dependências da ponte do WhatsApp |
-| Testes próprios (`tests/`) | Contas da carteira, imposto, proventos, coleta, robôs e conexões | ✅ 336 testes passando |
+| Testes próprios (`tests/`) | Contas da carteira, imposto, proventos, coleta, robôs e conexões | ✅ 346 testes passando |
 
 Achou uma falha? Abra uma [issue](../../issues) descrevendo o problema (sem publicar dados de ninguém) que a gente corrige.
 

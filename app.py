@@ -1007,6 +1007,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": False, "erro": "Informe o ticker."}, 400)
             pct = body.get("pct")
             return self._send_json(definir_ideal(tk, float(pct) if pct not in (None, "") else None))
+        if p == "/api/imposto/custo-bonificacao":
+            import imposto
+            res = imposto.informar_custo_bonificacao(body.get("itens") or [])
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/movimentacoes/b3":
             from extrato_b3 import importar_extrato_b3_base64
             return self._send_json(importar_extrato_b3_base64(str(body.get("arquivo") or "")))

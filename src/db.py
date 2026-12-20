@@ -40,6 +40,10 @@ def conectar(db_path: str | None = None):
     if primeira:   # WAL fica gravado no arquivo: basta uma vez por banco, não a cada conexão
         conn.execute("PRAGMA journal_mode=WAL")
         _WAL_FEITO.add(target)
+        # colunas que o imposto lê: banco antigo aberto por um caminho que não passou pelo init_db não pode quebrar a conta
+        if _colunas_existentes(conn, "movimentacoes") and "instituicao" not in _colunas_existentes(conn, "movimentacoes"):
+            conn.execute("ALTER TABLE movimentacoes ADD COLUMN instituicao TEXT DEFAULT ''")
+            conn.commit()
     conn.execute("PRAGMA foreign_keys=ON")
     try:
         yield conn
@@ -839,6 +843,12 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
         )
 
         _migrar_v2(conn)
+        # corretora de cada negócio: day trade só se casa dentro da mesma corretora (Lei 9.959/2000, art. 8º)
+        _garantir_coluna(conn, "movimentacoes", "instituicao", "TEXT DEFAULT ''")
+        # custo por ação que a empresa atribui às ações bonificadas (vem no aviso aos acionistas; a pessoa informa)
+        conn.execute("""CREATE TABLE IF NOT EXISTS custo_bonificacao (
+                            ticker TEXT NOT NULL, data TEXT NOT NULL, custo_por_acao REAL NOT NULL,
+                            atualizado_em TEXT NOT NULL, PRIMARY KEY (ticker, data))""")
         # foto de destaque e resumo curto da notícia (v3.9): banco antigo ganha as colunas na primeira abertura
         _garantir_coluna(conn, "noticias", "imagem", "TEXT DEFAULT ''")
         _garantir_coluna(conn, "noticias", "resumo", "TEXT DEFAULT ''")

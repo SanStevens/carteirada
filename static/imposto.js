@@ -134,6 +134,8 @@
           ${ri.ganho_fi_infra ? linha("Ganho com FI-Infra", ri.ganho_fi_infra) : ""}</div>
         <div class="ir-bloco"><h4>Rendimentos Sujeitos à Tributação Exclusiva</h4>
           ${linha("Juros sobre capital próprio (líquido)", te.jcp_liquido, `bruto ${brl(te.jcp_bruto)} · retido na fonte ${brl(te.jcp_irrf)}`)}
+          ${DEC.tributaveis_exterior?.bdr_dividendos ? `<h4>Rendimentos Tributáveis do Exterior</h4>${linha("Dividendos de BDR", DEC.tributaveis_exterior.bdr_dividendos, `${DEC.tributaveis_exterior.papeis.map(e).join(", ")} · tributável, confira no informe da corretora`)}` : ""}
+          ${DEC.a_conferir?.valor ? `<h4>A conferir no informe</h4>${linha("Proventos de ETF e outros", DEC.a_conferir.valor, `${DEC.a_conferir.papeis.map(e).join(", ")} · o tratamento depende do tipo de fundo`)}` : ""}
           <h4>Renda Variável</h4><p class="ir-sub">O resultado de cada mês, o prejuízo acumulado e o IR pago são os da apuração mensal acima.</p></div>
       </div>
     </div>`;
@@ -170,6 +172,38 @@
     return `${ANO}: nenhum DARF a pagar`;
   }
 
+  /* Bonificação sem o custo por ação que a empresa atribui: as ações novas entram a custo zero, o preço médio fica baixo
+     e o imposto da venda sai maior. O valor está no aviso aos acionistas; a pessoa informa aqui. */
+  function bonusCardHtml() {
+    const it = AP?.bonificacoes_sem_custo || [];
+    if (!it.length) return "";
+    return `<div class="card fd-card"><div class="card-head-row"><div><h3>${it.length === 1 ? "Bonificação sem custo" : `${it.length} bonificações sem custo`}</h3>
+        <p class="muted">As ações bonificadas entraram com custo zero: o preço médio fica baixo e o imposto na venda sai maior. O custo por ação está no aviso aos acionistas da empresa.</p></div>
+        <div class="card-acoes"><button type="button" class="pill-btn pill-orange" data-bonus-abrir>Informar o custo</button></div></div>
+      <div class="fd-papeis">${it.map((x) => `<span>${e(x.ticker)} · ${dataBR(x.data)}</span>`).join("")}</div></div>`;
+  }
+
+  function abrirBonus() {
+    const it = AP?.bonificacoes_sem_custo || [];
+    if (!it.length || !window.abrirGaveta) return;
+    window.abrirGaveta({
+      titulo: "Custo das bonificações",
+      ajuda: "Para cada bonificação, o custo por ação que a empresa atribuiu (está no aviso aos acionistas ou no informe de rendimentos). Ele soma ao custo das suas ações e baixa o imposto da venda.",
+      campos: it.map((x, i) => `<label class="fd-linha"><span><b>${e(x.ticker)}</b><small>${n(x.quantidade, x.quantidade % 1 ? 4 : 0)} ações em ${dataBR(x.data)}</small></span>
+        <input type="text" inputmode="decimal" name="c_${i}" placeholder="R$ por ação"></label>`).join(""),
+      enviar: "Salvar custos",
+      aoEnviar: async (v, dlg) => {
+        const itens = it.map((x, i) => ({ ticker: x.ticker, data: x.data, custo: ((t) => (t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t))(String(v["c_" + i] || "").trim()) }))
+          .filter((x) => Number(x.custo) > 0);
+        if (!itens.length) { dlg.erro("Informe o custo de pelo menos uma bonificação."); return false; }
+        const r = await (await fetch("/api/imposto/custo-bonificacao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itens }) })).json();
+        if (!r.ok) { dlg.erro((r.erros || []).join(" ") || "Não deu para salvar."); return false; }
+        window.toast?.(`Custo salvo. O preço médio e o imposto já contam ${itens.length === 1 ? "essa bonificação" : "essas bonificações"}.`, "ok");
+        AP = null; carregar();
+      },
+    });
+  }
+
   function render() {
     const root = $("ir-root");
     if (!root) return;
@@ -190,6 +224,7 @@
       <div class="ir-topo"><div class="opc-ativos">${AP.anos.map((a) => `<button class="opc-chip ${a === ANO ? "on" : ""}" data-ano="${a}">${a}</button>`).join("")}</div>
         <p class="ir-veredito ${r.darf_total ? "deve" : "ok"}">${veredito(r)}</p></div>
       ${fd}
+      ${bonusCardHtml()}
       ${UI.faixa([
         { rot: "A pagar em DARF no ano", val: UI.dinheiro(r.darf_total), cls: r.darf_total ? "ambar" : "", sub: `${r.darfs} guia${r.darfs === 1 ? "" : "s"} · código 6015${r.abaixo_de_10_guardado ? ` · ${brl(r.abaixo_de_10_guardado)} guardado: abaixo de R$ 10 só paga quando somar` : ""}` },
         { rot: "Lucro que ficou isento", val: UI.dinheiro(r.ganho_isento), cls: r.ganho_isento ? "pos" : "", sub: "ações em meses com vendas até R$ 20 mil não pagam IR" },
@@ -212,6 +247,7 @@
     if (cp && cp.closest("#ir-root")) { navigator.clipboard?.writeText(cp.dataset.copiar); cp.textContent = "copiado"; return; }
     if (!ev.target.closest("#ir-root")) return;
     if (ev.target.closest("[data-fd-abrir]")) { window.FaltamDatas?.abrir(() => { AP = null; carregar(); }); return; }
+    if (ev.target.closest("[data-bonus-abrir]")) { abrirBonus(); return; }
     const a = ev.target.closest("[data-ano]");
     if (a) { ANO = +a.dataset.ano; AP = null; DARF = null; carregar(); return; }
     const ab = ev.target.closest("[data-ir-aba]");

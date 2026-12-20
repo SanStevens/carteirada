@@ -203,10 +203,11 @@ def interpretar(linhas: list[list]) -> dict:
             if not dia or not q:
                 ignorar("linha sem data ou quantidade")
                 continue
+            inst = _corretora(get(ln, "instituicao"))
             if tipo.startswith("compra"):
-                movs.append({"ticker": tk, "data": dia, "tipo": "compra", "quantidade": q, "preco": px or 0.0, "origem": "B3 negociação"})
+                movs.append({"ticker": tk, "data": dia, "tipo": "compra", "quantidade": q, "preco": px or 0.0, "origem": "B3 negociação", "instituicao": inst})
             elif tipo.startswith("venda"):
-                movs.append({"ticker": tk, "data": dia, "tipo": "venda", "quantidade": q, "preco": px or 0.0, "origem": "B3 negociação"})
+                movs.append({"ticker": tk, "data": dia, "tipo": "venda", "quantidade": q, "preco": px or 0.0, "origem": "B3 negociação", "instituicao": inst})
             else:
                 ignorar(f"tipo {tipo or '?'}")
             continue
@@ -229,7 +230,8 @@ def interpretar(linhas: list[list]) -> dict:
                 continue
             prazo = _prazo_liquidacao(dia)
             movs.append({"ticker": tk, "data": _pregoes_antes(dia, prazo, cal), "tipo": "compra" if credito else "venda",
-                         "quantidade": q, "preco": px or 0.0, "origem": f"B3 movimentação (data do negócio = liquidação − {prazo} pregões)"})
+                         "quantidade": q, "preco": px or 0.0, "origem": f"B3 movimentação (data do negócio = liquidação − {prazo} pregões)",
+                         "instituicao": _corretora(get(ln, "instituicao"))})
         elif mov.startswith("desdobro") or mov.startswith("grupamento"):
             eventos.append({"ticker": tk, "data": dia, "tipo": "desdobramento" if mov.startswith("desdobro") else "grupamento",
                             "delta": (q or 0.0) * (1 if credito else -1)})
@@ -253,6 +255,11 @@ def interpretar(linhas: list[list]) -> dict:
             ignorar(f"movimentação {mov or '?'}")
     sobrando = _precificar_fracoes(movs, leiloes)
     return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas, "leiloes": sobrando}
+
+
+def _corretora(v) -> str:
+    """Nome da corretora como a B3 escreve, sem variação de maiúscula e espaço (é a chave do day trade)."""
+    return " ".join(str(v or "").upper().split())
 
 
 def _prazo_liquidacao(dia_liquidacao: str) -> int:
@@ -346,8 +353,11 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
                 tapa_buraco[row[1]] = min(tapa_buraco.get(row[1], "9999"), row[2])
         if tapa_buraco:
             conn.executemany("DELETE FROM movimentacoes WHERE ticker = ? AND observacao LIKE 'posição inicial%'", [(tk,) for tk in tapa_buraco])
-        for row in conn.execute("SELECT id, ticker, data, tipo, quantidade, preco_unitario FROM movimentacoes"):
+        sem_corretora: dict[tuple, list[int]] = {}   # linha gravada antes de o app guardar a corretora
+        for row in conn.execute("SELECT id, ticker, data, tipo, quantidade, preco_unitario, COALESCE(instituicao, '') FROM movimentacoes"):
             mid, tk, d, t, q, px = row[0], row[1], row[2], row[3], float(row[4]), float(row[5] or 0)
+            if t in ("compra", "venda") and not row[6]:
+                sem_corretora.setdefault((tk, d, t, round(q, 6)), []).append(mid)
             existentes.setdefault(tk, []).append({"ticker": tk, "data": d, "tipo": t, "quantidade": q})
             k = (tk, d, t, round(q, 6))
             contagem[k] = contagem.get(k, 0) + 1
@@ -382,6 +392,9 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
                         saldo_dia[kd] = max(0.0, saldo_dia[kd] - m["quantidade"])
                     repetidas += 1
                     corrigir_preco(m)
+                    ids = sem_corretora.get(k)
+                    if m.get("instituicao") and ids:
+                        conn.execute("UPDATE movimentacoes SET instituicao = ? WHERE id = ?", (m["instituicao"], ids.pop(0)))
                     continue
                 if m["tipo"] in ("compra", "venda") and saldo_dia.get(kd, 0.0) > 1e-9:
                     coberto = min(saldo_dia[kd], m["quantidade"])
@@ -409,10 +422,10 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
                 precos_corrigidos += 1
         agora = agora_iso()
         conn.executemany(
-            """INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, criado_em)
-               VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?)""",
+            """INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, criado_em, instituicao)
+               VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?)""",
             [(m["ticker"], m["data"], m["tipo"], m["quantidade"], m["preco"], round(m["quantidade"] * m["preco"], 4),
-              m["origem"], agora) for m in gravar])
+              m["origem"], agora, m.get("instituicao") or "") for m in gravar])
     # a posição digitada à mão era o lugar do extrato que faltava: o que o extrato agora explica sai; o resto (compras
     # anteriores ao período baixado) volta com a data que a pessoa informou
     refeitas = []
