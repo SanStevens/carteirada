@@ -919,6 +919,8 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
     mes = datas[0] // 100
     devolveu = False
     pago = 0.0  # o que já caiu na conta (o marco conta dinheiro na mão, não direito a receber)
+    regs_div: list[tuple] = []
+    ir_div_pendente: dict[str, float] = {}   # 10% ainda não retidos dos dividendos de cada mês (se o mês passar de R$ 50 mil)
 
     def comprar(d: int):
         nonlocal caixa, q_seu, q_prov, caixa_seu, caixa_prov
@@ -960,11 +962,23 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
                 caixa_prov += sobra * px[d]
         if d in por_ex:
             qtd = q_seu + q_prov  # quem tinha na data com (último pregão antes da data ex)
-            acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], qtd * float(e["valor"]), nao_e_empresa(ticker),
-                                                e.get("data_com")) for e in por_ex[d])
+            # os R$ 50 mil são por mês de pagamento: somam proventos de datas ex diferentes que caem no mesmo mês
+            regs_div += [(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], qtd * float(e["valor"]), nao_e_empresa(ticker),
+                          e.get("data_com")) for e in por_ex[d]]
+            acima = dividendos_acima_do_limite(regs_div)
             for e in por_ex[d]:
                 bruto = qtd * float(e["valor"])
-                liquido = bruto * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima, credito=e.get("data_com")))
+                pag_e = e.get("data_pagamento") or e["data_ex"]
+                liquido = bruto * (1 - ir_provento(ticker, e["tipo"], pag_e, acima, credito=e.get("data_com")))
+                if e["tipo"] == "dividendo" and ir_dividendo(ticker, pag_e, acima, e.get("data_com")):
+                    # o mês acabou de passar dos R$ 50 mil: a retenção de 10% vale sobre o total do mês, e a parte dos
+                    # dividendos anteriores do mesmo mês sai deste pagamento
+                    chave = str(pag_e)[:6]
+                    liquido -= ir_div_pendente.pop(chave, 0.0)
+                elif (e["tipo"] == "dividendo" and not nao_e_empresa(ticker) and _iso_pag(pag_e) >= "2026-01-01"
+                      and not (e.get("data_com") and aprovado_ate_2025(e["data_com"], ticker))):
+                    chave = str(pag_e)[:6]
+                    ir_div_pendente[chave] = ir_div_pendente.get(chave, 0.0) + bruto * IR_DIVIDENDO_ACIMA
                 recebido += liquido
                 if e["tipo"] in TIPOS_RENDA:
                     a["renda"] += liquido

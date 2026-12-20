@@ -213,6 +213,18 @@ class TestMotor(Base):
         self.assertEqual([m["tipo"] for m in t["marcos"]], ["devolveu"])
         self.assertEqual(t["marcos"][0]["data"], datas3[4])
 
+    def test_bola_de_neve_soma_os_50_mil_do_mes_de_pagamento(self):
+        # dois dividendos de R$ 30 mil com datas ex diferentes pagos no mesmo mês de 2026: o mês passa de R$ 50 mil e a
+        # empresa retém 10% sobre os R$ 60 mil (R$ 6 mil), e não zero porque cada data ex sozinha fica abaixo
+        datas = dias_uteis(date(2026, 1, 5), 30)
+        self.papel("BBAS3", "BRBBASACNOR3", datas, [10.0] * 30)
+        be.gravar_eventos(self.conn, "BBAS3", [
+            {"tipo": "dividendo", "data_com": datas[2], "data_ex": datas[3], "data_pagamento": datas[15], "valor": 0.3},
+            {"tipo": "dividendo", "data_com": datas[4], "data_ex": datas[5], "data_pagamento": datas[16], "valor": 0.3}], "fundamentus")
+        be.marcar_cobertura(self.conn, "BBAS3", "fundamentus", "ok", 2)
+        r = ba.bola_de_neve("BBAS3", datas[0], valor_inicial=1_000_000, reinvestir=False, conn=self.conn)
+        self.assertAlmostEqual(r["recebido_total"], 54_000.0, places=2)
+
     def test_renda_da_carteira(self):
         import sqlite3
         from renda_carteira import renda_da_carteira
@@ -452,6 +464,12 @@ class TestMotor(Base):
         r = renda_da_carteira(hoje)
         self.assertAlmostEqual(r["renda_12m"], 200.0)   # 100 + 100, e não 300 + 300
         self.assertEqual(r["base_quantidade"], "livro")
+        # a carteira de hoje: 300 ações × R$ 2 pagos por ação em 12 meses. Quem comprou 200 depois não rende 3,7% sobre o
+        # custo: rende o que a empresa paga (600 ÷ 5.400 = 11,11%), e a meta de renda conta R$ 50 por mês
+        self.assertAlmostEqual(r["renda_anual_atual"], 600.0)
+        self.assertAlmostEqual(r["renda_mensal_atual"], 50.0)
+        self.assertAlmostEqual(r["yield_on_cost"], 11.11)
+        self.assertAlmostEqual(r["dy_carteira"], 10.0)        # 600 ÷ (300 × R$ 20)
 
     def test_verificacao_infere_desdobramento_e_nao_inventa_em_queda(self):
         datas = dias_uteis(date(2001, 1, 2), 60)

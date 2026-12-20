@@ -184,9 +184,12 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
     Cada pregão: retorno de cada papel pelo preço ajustado (com proventos e desdobramentos) e peso pelo valor
     que a pessoa tinha no fechamento anterior. Compra e venda mudam o peso do dia seguinte, nunca o retorno.
     Mede só papéis da B3 que têm série na memória da bolsa."""
-    from bolsa_ajuste import serie
+    from bolsa_ajuste import ir_jcp, serie
     tickers = sorted({m["ticker"].upper() for m in movs if m["tipo"] in ("compra", "venda", "bonificacao")})
     series = {}
+    # o preço ajustado reinveste o provento bruto (padrão de mercado, bom para o gráfico do papel); na SUA carteira o JCP
+    # chega com o IR descontado: no dia ex, o retorno do papel troca o reinvestimento bruto pelo líquido
+    jcp_ex: dict[str, dict[int, tuple[float, float]]] = {}
     for tk in tickers:
         try:
             r = serie(tk)
@@ -194,6 +197,10 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
             r = None
         if r and r.get("ok") and r.get("datas"):
             series[tk] = {d: (n, a, c) for d, n, a, c in zip(r["datas"], r["nominal"], r["ajustado_total"], r["ajustado_desdobramento"])}
+            for e in r.get("eventos") or []:
+                if e.get("tipo") == "jcp" and e.get("valor") and not e.get("futuro"):
+                    v0, _ = jcp_ex.setdefault(tk, {}).get(e["data_ex"], (0.0, 0.0))
+                    jcp_ex[tk][e["data_ex"]] = (v0 + float(e["valor"]), ir_jcp(e.get("data_pagamento"), e.get("data_com")))
     if not series:
         return None
     eventos: dict[int, list] = {}
@@ -208,6 +215,7 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
     por_mes: "OrderedDict[str, dict]" = OrderedDict()
     pend = sorted(eventos)
     ip = 0
+    d_ant = None   # pregão anterior: o retorno de um dia vai do fechamento dele ao de hoje, e o CDI tem de cobrir o mesmo trecho
     for d in datas:
         # 1) retorno do dia com o que a pessoa tinha no fechamento anterior
         base = soma_total = soma_preco = 0.0
@@ -220,15 +228,20 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
                 continue
             v0 = q * n0
             base += v0
-            soma_total += v0 * (a1 / a0)
+            k = 1.0
+            jcp = jcp_ex.get(tk, {}).get(d)
+            if jcp and jcp[0] / n0 < 0.9:
+                k = (1 - jcp[0] / n0) / (1 - jcp[0] * (1 - jcp[1]) / n0)
+            soma_total += v0 * (a1 / a0) * k
             soma_preco += v0 * (c1 / c0)
         mes = f"{str(d)[:4]}-{str(d)[4:6]}"
-        m = por_mes.setdefault(mes, {"fator": 1.0, "fator_preco": 1.0, "dias": 0, "de": None, "ate": None})
+        m = por_mes.setdefault(mes, {"fator": 1.0, "fator_preco": 1.0, "dias": 0, "de": None, "ate": None, "cdi_de": None})
         if base > 0:
             m["fator"] *= soma_total / base
             m["fator_preco"] *= soma_preco / base
             m["dias"] += 1
             m["de"] = m["de"] or d
+            m["cdi_de"] = m["cdi_de"] or d_ant or d
             m["ate"] = d
         # 2) movimentos do dia (valem a partir do próximo pregão)
         while ip < len(pend) and pend[ip] <= d:
@@ -247,6 +260,7 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
                 ultimo_preco[tk] = series[tk][d]
         m["patrimonio"] = sum(q * ultimo_preco[tk][0] for tk, q in qtd.items() if q > 0 and tk in ultimo_preco)
         m["aplicado"] = aplicado
+        d_ant = d
     return {"inicio": inicio, "por_mes": por_mes, "medidos": sorted(series), "fora": sorted(set(tickers) - set(series))}
 
 
@@ -350,7 +364,7 @@ def _meses_do_livro(livro: dict, snaps: list, movs: list) -> dict:
     for mes, m in livro["por_mes"].items():
         r = (m["fator"] - 1) * 100 if m["dias"] else None
         rp = (m["fator_preco"] - 1) * 100 if m["dias"] else None
-        cdi = _cdi_entre(iso(m["de"]), iso(m["ate"])) if m["dias"] else None
+        cdi = _cdi_entre(iso(m.get("cdi_de") or m["de"]), iso(m["ate"])) if m["dias"] else None
         acum *= m["fator"] if m["dias"] else 1
         acum_p *= m["fator_preco"] if m["dias"] else 1
         if cdi is not None:
@@ -384,7 +398,7 @@ def _meses_do_livro(livro: dict, snaps: list, movs: list) -> dict:
         "aportes": [{**v, "compras": round(v["compras"], 2), "vendas": round(v["vendas"], 2)} for v in aportes.values()],
         "fonte_aportes": "livro de compras e vendas (extrato da B3)",
         "metodo": "Reconstruída desde a primeira compra do extrato da B3: em cada pregão, o retorno de cada papel pelo preço ajustado "
-                  "(proventos reinvestidos e desdobramentos) pesado pelo valor que você tinha no fechamento anterior. Compra e venda mudam "
+                  "(proventos reinvestidos, o JCP pelo líquido, sem o IR retido, e desdobramentos) pesado pelo valor que você tinha no fechamento anterior. Compra e venda mudam "
                   "o peso do dia seguinte, nunca o retorno. A coluna \"Carteira\" inclui os proventos; \"Só preço\" mostra sem eles.",
         "aviso": " ".join(aviso),
     }

@@ -1052,6 +1052,7 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
     usou_simulacao_qtd = False
     estimado_ano = 0.0            # parte do recebido no ano contada com a quantidade de hoje (papel sem data no livro)
     estimados: set[str] = set()
+    recebidos_12m_papel: dict[str, float] = {}
     recebidos_12m_carteira = 0.0  # só dos papéis que ainda estão na carteira: é o que entra no rendimento sobre o valor atual
     with conectar(db_path) as conn:
         no_livro = {str(r[0]).upper() for r in conn.execute("SELECT DISTINCT ticker FROM movimentacoes")}
@@ -1161,6 +1162,7 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
                 recebidos_12m += val_brl
                 if not fora_da_carteira:
                     recebidos_12m_carteira += val_brl
+                    recebidos_12m_papel[tk] = recebidos_12m_papel.get(tk, 0.0) + val_brl
 
             if d["recorrencia"] == "EXTRAORDINARIO" or tp == "distribuicao_extraordinaria":
                 extraordinarios_total += val_brl
@@ -1199,8 +1201,19 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
                 "url_documento": d["url_documento"],
             })
 
-    dy_cart = round((recebidos_12m_carteira / total_atual) * 100.0, 2) if total_atual > 0 else None
-    yoc_cart = round((recebidos_12m_carteira / total_investido) * 100.0, 2) if total_investido > 0 else None
+    # rendimento da carteira de HOJE: as ações que você tem × o que cada uma pagou em 12 meses (a mesma conta da aba
+    # Renda). Pelo recebido, quem comprou mês passado aparecia rendendo quase nada e a meta pedia um patrimônio gigante.
+    # Papel sem série na memória da bolsa (exterior, por exemplo) segue pelo recebido.
+    base_12m = recebidos_12m_carteira
+    if db_path is None:
+        try:
+            import renda_carteira
+            medidos = {i["ticker"]: float(i.get("renda_anual_atual") or 0.0) for i in renda_carteira.renda_da_carteira().get("itens") or []}
+            base_12m = sum(medidos.values()) + sum(v for t, v in recebidos_12m_papel.items() if t not in medidos)
+        except Exception:
+            pass
+    dy_cart = round((base_12m / total_atual) * 100.0, 2) if total_atual > 0 else None
+    yoc_cart = round((base_12m / total_investido) * 100.0, 2) if total_investido > 0 else None
     cresc_anual = (
         round(((recebidos_ano / recebidos_ano_ant) - 1.0) * 100.0, 2)
         if recebidos_ano_ant > 0

@@ -67,6 +67,9 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
     conn = bh.conectar()
     itens, proximos, sem_dados = [], [], []
     regs: list[dict] = []
+    # o que cada ação de hoje rendeu nos últimos 12 meses, tenha você a ação na época ou não: é a base do rendimento
+    # sobre o custo e sobre o preço (quem comprou mês passado não rende "0,1%": rende o que a empresa paga)
+    por_acao_12m: list[tuple] = []
     recebido_12m = 0.0
     por_mes: dict[str, float] = {}
     try:
@@ -110,6 +113,8 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
             for e in s["eventos"]:
                 if e["tipo"] not in TIPOS_DINHEIRO or not e["valor"]:
                     continue
+                if (not a.get("vendido") and e["tipo"] in ba.TIPOS_RENDA and not e.get("futuro") and um_ano < e["data_ex"] <= hoje_i):
+                    por_acao_12m.append((tk, e, e["data_pagamento"] or e["data_ex"], ba.nao_e_empresa(tk), base_hoje(e["data_ex"], float(e["valor"]))))
                 por_acao = float(e["valor"]) if movs else base_hoje(e["data_ex"], float(e["valor"]))
                 bruto = por_acao * acoes_com_direito(e)
                 if bruto <= 0:
@@ -149,15 +154,21 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
                              "pagamento": _iso(pag), "por_acao": round(g["por_acao_hoje"], 6),
                              "valor": round(liquido, 2), "_exato": liquido, "confirmado": not e.get("futuro"),
                              "pagamento_estimado": bool(e.get("pagamento_estimado"))})
+    liquido_por_acao: dict[str, float] = {}
+    for tk, e, pag, fii, pah in por_acao_12m:
+        liquido_por_acao[tk] = liquido_por_acao.get(tk, 0.0) + pah * (1 - ba.ir_provento(tk, e["tipo"], pag, acima, fii, credito=e.get("data_com")))
     for i in itens:
         r12 = renda_por_papel.get(i["ticker"], 0.0)
         qtd, pm, preco = i["quantidade"], i["preco_medio"], i["preco"]
+        hoje_12m = qtd * liquido_por_acao.get(i["ticker"], 0.0)   # as ações de hoje × o que cada uma pagou em 12 meses
         i.update({"renda_12m": round(r12, 2), "renda_mensal": round(r12 / 12, 2),
-                  "yield_on_cost": round(r12 / (qtd * pm) * 100, 2) if qtd and pm else None,
-                  "dy_atual": round(r12 / (qtd * preco) * 100, 2) if qtd and preco else None})
+                  "renda_anual_atual": round(hoje_12m, 2), "renda_mensal_atual": round(hoje_12m / 12, 2),
+                  "yield_on_cost": round(hoje_12m / (qtd * pm) * 100, 2) if qtd and pm else None,
+                  "dy_atual": round(hoje_12m / (qtd * preco) * 100, 2) if qtd and preco else None})
     total_12m = sum(i["renda_12m"] for i in itens)
-    custo = sum(i["quantidade"] * i["preco_medio"] for i in itens if i["preco_medio"])
-    valor = sum(i["quantidade"] * (i["preco"] or 0) for i in itens)
+    atual_12m = sum(i["renda_anual_atual"] for i in itens)
+    valor = sum(i["quantidade"] * (i["preco"] or 0) for i in itens if i["preco"])
+    custo_com_preco = sum(i["quantidade"] * i["preco_medio"] for i in itens if i["preco_medio"])
     meses = []
     d = date(hoje.year, hoje.month, 1)
     for _ in range(12):
@@ -165,16 +176,19 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
         meses.append({"mes": chave, "valor": round(por_mes.get(chave, 0.0), 2)})
         d = (d - timedelta(days=1)).replace(day=1)
     proximos.sort(key=lambda x: x["pagamento"])
-    itens.sort(key=lambda x: -x["renda_12m"])
+    itens.sort(key=lambda x: (-x["renda_anual_atual"], -x["renda_12m"]))
     return {
         "ok": True,
         "renda_12m": round(total_12m, 2),
         "renda_mensal": round(total_12m / 12, 2),
-        # renda_12m é o que foi anunciado em 12 meses (base do rendimento sobre o custo); recebido_12m é o que já foi pago
+        # renda_12m: o que as suas ações de cada data com renderam em 12 meses; recebido_12m: o que já caiu na conta
         "recebido_12m": round(recebido_12m, 2),
         "recebido_mensal": round(round(recebido_12m, 2) / 12, 2),
-        "yield_on_cost": round(total_12m / custo * 100, 2) if custo else None,
-        "dy_carteira": round(total_12m / valor * 100, 2) if valor else None,
+        # a carteira de hoje: as ações que você tem × o que cada uma pagou nos últimos 12 meses (base da meta de renda)
+        "renda_anual_atual": round(atual_12m, 2),
+        "renda_mensal_atual": round(atual_12m / 12, 2),
+        "yield_on_cost": round(sum(i["renda_anual_atual"] for i in itens if i["preco_medio"]) / custo_com_preco * 100, 2) if custo_com_preco else None,
+        "dy_carteira": round(sum(i["renda_anual_atual"] for i in itens if i["preco"]) / valor * 100, 2) if valor else None,
         # soma primeiro e arredonda depois, como a aba Proventos: somar valores já arredondados dava um centavo de diferença
         "a_receber_total": round(sum(p.pop("_exato") for p in proximos), 2),
         "proximos": proximos[:40],

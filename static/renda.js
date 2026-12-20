@@ -116,7 +116,7 @@
         <span>Troco em caixa: <b>${brl(r.caixa)}</b></span>
       </div>
       ${(r.avisos || []).map((a) => `<p class="bn-aviso">${esc(a)}</p>`).join("")}
-      <p class="bn-nota">Compra só ações inteiras, como na vida real; o troco espera a próxima compra. Provento entra no dia do pagamento, JCP já com 15% de IR retido. Desdobramentos e bonificações conferidos contra o preço. Sem corretagem.</p>`;
+      <p class="bn-nota">Compra só ações inteiras, como na vida real; o troco espera a próxima compra. Provento entra no dia do pagamento, JCP já com o IR retido (15% até 2025, 17,5% de 2026 em diante) e dividendo acima de R$ 50 mil no mês da mesma empresa com os 10%. Desdobramentos e bonificações conferidos contra o preço. Sem corretagem.</p>`;
     contar(el.querySelector("#bn-q"), r.quantidade_final, int);
     contar(el.querySelector("#bn-r"), r.renda_mensal, (v) => brl(v));
     const leit = el.querySelector("#bn-leitura");
@@ -191,8 +191,10 @@
     if (!r || !r.ok) { p.innerHTML = `<p class="muted">${esc(r?.erro || "Sem dados")}</p>`; return; }
     const max = Math.max(0.01, ...r.meses.map((m) => m.valor));
     const meta = Number(localStorage.getItem(CHAVE_META) || 0);
-    const progresso = meta ? Math.min(100, (r.renda_mensal / meta) * 100) : 0;
-    const falta = meta && r.dy_carteira ? Math.max(0, ((meta - r.renda_mensal) * 12) / (r.dy_carteira / 100)) : null;
+    const mensal = r.renda_mensal_atual ?? r.renda_mensal;   // a carteira de hoje: suas ações × o que cada uma pagou em 12 meses
+    const progresso = meta ? Math.min(100, (mensal / meta) * 100) : 0;
+    const bateu = meta && mensal >= meta;
+    const falta = meta && !bateu && r.dy_carteira ? ((meta - mensal) * 12) / (r.dy_carteira / 100) : null;
     p.innerHTML = `
       <div class="hr-topo">
         <div><div class="card-kicker">Renda passiva por mês</div><div class="hr-valor num" id="hr-valor">R$ 0,00</div>
@@ -200,12 +202,12 @@
         <div class="hr-receber"><span>Nos últimos 12 meses</span><b>${brl(r.renda_12m)}</b></div>
       </div>
       <div class="hr-meses">${r.meses.map((m) => `<div class="hr-mes" title="${m.mes}: ${brl(m.valor)}"><i style="height:${(m.valor / max) * 100}%"></i><span>${MESES[Number(m.mes.slice(5)) - 1]}</span></div>`).join("")}</div>
-      <div class="hr-ativos">${r.itens.slice(0, 6).map((i) => `<div class="hr-ativo" data-abrir-ativo="${esc(i.ticker)}"><b>${esc(i.ticker)}</b><span class="num">${brl(i.renda_mensal)}/mês</span><span class="muted">rende ${pct(i.yield_on_cost, 1)} sobre o que você pagou</span><span class="muted">${i.anos_seguidos ? `${i.anos_seguidos} anos seguidos pagando` : "sem histórico de proventos"}</span></div>`).join("")}${r.sem_dados.slice(0, Math.max(0, 6 - r.itens.length)).map((tk) => `<div class="hr-ativo sem" data-abrir-ativo="${esc(tk)}"><b>${esc(tk)}</b><span class="num">sem proventos</span><span class="muted">nenhum pagamento registrado na memória da bolsa</span></div>`).join("")}</div>
+      <div class="hr-ativos">${r.itens.slice(0, 6).map((i) => `<div class="hr-ativo" data-abrir-ativo="${esc(i.ticker)}"><b>${esc(i.ticker)}</b><span class="num">${brl(i.renda_mensal_atual ?? i.renda_mensal)}/mês</span><span class="muted">rende ${pct(i.yield_on_cost, 1)} sobre o que você pagou</span><span class="muted">${i.anos_seguidos ? `${i.anos_seguidos} anos seguidos pagando` : "sem histórico de proventos"}</span></div>`).join("")}${r.sem_dados.slice(0, Math.max(0, 6 - r.itens.length)).map((tk) => `<div class="hr-ativo sem" data-abrir-ativo="${esc(tk)}"><b>${esc(tk)}</b><span class="num">sem proventos</span><span class="muted">nenhum pagamento registrado na memória da bolsa</span></div>`).join("")}</div>
       <div class="hr-resto"><span>${r.itens.length > 6 ? `Mostrando os 6 que mais pagam, de ${r.itens.length}.` : `${r.itens.length} ${r.itens.length === 1 ? "ativo paga" : "ativos pagam"} você hoje.`}${r.sem_dados.length > Math.max(0, 6 - r.itens.length) ? ` Sem proventos registrados: ${r.sem_dados.map(esc).join(", ")}.` : ""}</span><button type="button" class="pill-btn pill-dark" data-goto="dividendos">Ver tudo em Proventos</button></div>
-      <p class="hr-nota">${esc(r.nota)} ${r.base_quantidade === "livro" ? "Cada provento usa quantas ações você tinha na data com (pelas suas movimentações)."
+      <p class="hr-nota">${esc(r.nota)} A renda por mês é a da carteira de hoje: as ações que você tem × o que cada uma pagou nos últimos 12 meses. ${r.base_quantidade === "livro" ? "No total de 12 meses e no gráfico, cada provento usa quantas ações você tinha na data com (pelas suas movimentações)."
         : r.base_quantidade === "misto" ? "Ativos com movimentações registradas usam a quantidade de cada data com; os outros, a quantidade de hoje."
         : "Sem movimentações registradas: tudo calculado com a quantidade de hoje. Registre as compras com data e o valor fica exato."}</p>`;
-    contar(p.querySelector("#hr-valor"), r.renda_mensal, (v) => brl(v));
+    contar(p.querySelector("#hr-valor"), mensal, (v) => brl(v));
     const tipoNome = (x) => (x.tipo === "jcp" ? "JCP" : x.tipo === "rendimento" ? "Rendimento" : x.tipo === "amortizacao" ? "Amortização (capital)" : "Dividendo");
     const lado = ladoRenda();
     lado.innerHTML = `
@@ -219,7 +221,7 @@
       <div class="card hr-card hr-meta">
         <div class="card-head-row"><div><h3>Viver de renda</h3><p class="muted">Quanto falta para a renda pagar o que você quer</p></div></div>
         <label class="hr-meta-in"><span>Quero receber por mês</span><input type="number" id="hr-meta" min="0" step="100" value="${meta || ""}" placeholder="5000" inputmode="numeric"></label>
-        ${meta ? `<div class="hr-barra"><i style="width:${progresso}%"></i></div><p class="hr-meta-txt">Você já tem <b>${pct(progresso, 1)}</b> da meta. ${falta ? `No rendimento atual da carteira (${pct(r.dy_carteira, 2)} ao ano), faltam <b>${brl(falta, 0)}</b> investidos.` : "Meta batida."}</p>` : '<p class="hr-meta-txt muted">Diga quanto quer por mês e eu mostro quanto falta investir.</p>'}
+        ${meta ? `<div class="hr-barra"><i style="width:${progresso}%"></i></div><p class="hr-meta-txt">Você já tem <b>${pct(progresso, 1)}</b> da meta. ${bateu ? "Meta batida." : falta ? `No rendimento atual da carteira (${pct(r.dy_carteira, 2)} ao ano), faltam <b>${brl(falta, 0)}</b> investidos.` : "A carteira ainda não tem proventos nos últimos 12 meses para medir quanto falta."}</p>` : '<p class="hr-meta-txt muted">Diga quanto quer por mês e eu mostro quanto falta investir.</p>'}
       </div>`;
     const inp = lado.querySelector("#hr-meta");
     inp.addEventListener("change", () => { localStorage.setItem(CHAVE_META, String(Math.max(0, Number(inp.value) || 0))); pintarRenda(); });
