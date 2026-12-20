@@ -426,6 +426,14 @@ class TestJcpNaViradaDoAno(Investidor):
         self.assertEqual(imposto.declaracao(2025)["tributacao_exclusiva"]["jcp_bruto"], 100.0)
         self.assertEqual(imposto.declaracao(2026)["tributacao_exclusiva"]["jcp_bruto"], 0)
 
+    def test_dividendo_acima_de_50_mil_aprovado_em_2025_nao_retem(self):
+        self.classe("PETR4", "acao_br")
+        self.importar("02/01/2025;Compra;Mercado à Vista;-;C;PETR4;100000;30,00;3000000,00\n")
+        self.evento("PETR4", "dividendo", 20251216, valor=1.00, data_com=20251215, pagamento=20260310)   # aprovado em 2025
+        self.evento("PETR4", "dividendo", 20260311, valor=1.00, data_com=20260310, pagamento=20260420)   # aprovado em 2026
+        provs = {p["pagamento"]: p["irrf"] for p in imposto.declaracao(2026)["proventos"]}
+        self.assertEqual(provs, {"2026-03-10": 0.0, "2026-04-20": 10000.0})
+
     def test_data_com_estimada_e_o_pregao_anterior(self):
         self.assertEqual([imposto._dia_util_anterior(d) for d in (20250303, 20260102)], [20250228, 20251230])
 

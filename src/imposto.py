@@ -742,7 +742,8 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
     # retenção depois de juntar todos: os 10% sobre dividendos dependem do total do mês na mesma empresa (a mesma regra
     # da aba Proventos e do card da carteira)
     import bolsa_ajuste as ba
-    acima = ba.dividendos_acima_do_limite((p["ticker"], p["tipo"], p["pagamento"], p["_bruto"], ba.nao_e_empresa(p["ticker"])) for p in out)
+    acima = ba.dividendos_acima_do_limite((p["ticker"], p["tipo"], p["pagamento"], p["_bruto"], ba.nao_e_empresa(p["ticker"]), p["data_com"])
+                                          for p in out)
     for p in out:
         aliq = ba.ir_provento(p["ticker"], p["tipo"], p["pagamento"], acima, ba.nao_e_empresa(p["ticker"]), credito=p["data_com"])
         b = p.pop("_bruto")
@@ -976,7 +977,9 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     if acima_50k:
         avisos.append("Dividendos acima de R$ 50 mil no mês da mesma empresa, de 2026 em diante, têm 10% retidos na fonte sobre o total do mês "
                       "(Lei 15.270/2025), e já estão descontados aqui: " + ", ".join(acima_50k) + ". O valor retido é antecipação do imposto "
-                      "mínimo anual; confira no informe de rendimentos da empresa onde ele entra na declaração.")
+                      "mínimo anual; confira no informe de rendimentos da empresa onde ele entra na declaração. Dividendo aprovado até "
+                      "31/12/2025 (data com até essa data) não tem a retenção, pela regra de transição da lei; com data com em 2026 o app "
+                      "conta os 10%, e o informe diz se a aprovação foi antes.")
     if any(p["ficha"] == "tributavel_exterior" for p in provs):
         avisos.append("Dividendo de BDR é rendimento do exterior e é tributável: não entra nos isentos. Confira no informe da corretora "
                       "como declarar e se há imposto a pagar (as regras do IRPF para rendimentos do exterior mudaram com a Lei 14.754/2023).")

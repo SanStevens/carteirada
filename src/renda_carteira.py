@@ -130,7 +130,7 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
     finally:
         conn.close()
     # retenção na fonte depois de somar tudo: os 10% sobre dividendos dependem do total do mês na mesma empresa
-    acima = ba.dividendos_acima_do_limite((g["tk"], g["e"]["tipo"], g["pag"], g["bruto"], g["fii"]) for g in regs)
+    acima = ba.dividendos_acima_do_limite((g["tk"], g["e"]["tipo"], g["pag"], g["bruto"], g["fii"], g["e"].get("data_com")) for g in regs)
     renda_por_papel: dict[str, float] = {}
     for g in regs:
         e, tk, pag = g["e"], g["tk"], g["pag"]

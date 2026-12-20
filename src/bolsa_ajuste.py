@@ -712,6 +712,14 @@ LIMITE_DIVIDENDO_MES = 50000.0  # Lei 15.270/2025: acima disso no mês, a mesma 
 IR_DIVIDENDO_ACIMA = 0.10
 
 
+def aprovado_ate_2025(credito) -> bool:
+    """Transição da Lei 15.270/2025: dividendo de lucro até 2025 com distribuição aprovada até 31/12/2025 não tem os 10%,
+    mesmo pago de 2026 a 2028. A aprovação vem antes da data com: data com até 31/12/2025 é aprovação em 2025. Com data
+    com em 2026 a aprovação pode ter sido em 2025 também, mas sem como saber o app conta a retenção (o informe confirma)."""
+    d = _data_int(credito)
+    return bool(d) and d < 20260101
+
+
 def _iso_pag(pagamento) -> str:
     s = str(pagamento or "").strip()
     if len(s) == 8 and s.isdigit():
@@ -725,13 +733,14 @@ def empresa_do_papel(ticker: str) -> str:
 
 
 def dividendos_acima_do_limite(pagamentos) -> set:
-    """Recebe (ticker, tipo, pagamento, bruto, fii) de cada provento e devolve as (empresa, mês) em que os dividendos
-    pagos a partir de 2026 passam de R$ 50 mil: nesses meses a empresa retém 10% sobre o total do mês, não só sobre o
-    que passa. JCP tem regra própria e rendimento de FII/Fiagro fica de fora."""
+    """Recebe (ticker, tipo, pagamento, bruto, fii[, data com]) de cada provento e devolve as (empresa, mês) em que os
+    dividendos pagos a partir de 2026 passam de R$ 50 mil: nesses meses a empresa retém 10% sobre o total do mês, não só
+    sobre o que passa. JCP tem regra própria, rendimento de FII/Fiagro fica de fora, e dividendo aprovado até 2025
+    (data com até 31/12/2025) também, pela regra de transição."""
     total: dict[tuple, float] = {}
-    for tk, tipo, pag, bruto, fii in pagamentos:
+    for tk, tipo, pag, bruto, fii, *resto in pagamentos:
         p = _iso_pag(pag)
-        if tipo != "dividendo" or fii or p < "2026-01-01" or not bruto:
+        if tipo != "dividendo" or fii or p < "2026-01-01" or not bruto or (resto and aprovado_ate_2025(resto[0])):
             continue
         k = (empresa_do_papel(tk), p[:7])
         total[k] = total.get(k, 0.0) + float(bruto)
@@ -753,7 +762,9 @@ def nao_e_empresa(ticker: str) -> bool:
     return _NAO_EMPRESA[tk]
 
 
-def ir_dividendo(ticker: str, pagamento, acima: set) -> float:
+def ir_dividendo(ticker: str, pagamento, acima: set, credito=None) -> float:
+    if aprovado_ate_2025(credito):
+        return 0.0
     return IR_DIVIDENDO_ACIMA if (empresa_do_papel(ticker), _iso_pag(pagamento)[:7]) in acima else 0.0
 
 
@@ -763,7 +774,7 @@ def ir_provento(ticker: str, tipo: str, pagamento, acima: set, fii: bool = False
     if tipo == "jcp":
         return ir_jcp(pagamento, credito)
     if tipo == "dividendo" and not fii:
-        return ir_dividendo(ticker, pagamento, acima)
+        return ir_dividendo(ticker, pagamento, acima, credito)
     return 0.0
 
 
@@ -917,8 +928,8 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
                 caixa_prov += sobra * px[d]
         if d in por_ex:
             qtd = q_seu + q_prov  # quem tinha na data com (último pregão antes da data ex)
-            acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], qtd * float(e["valor"]), nao_e_empresa(ticker))
-                                               for e in por_ex[d])
+            acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], qtd * float(e["valor"]), nao_e_empresa(ticker),
+                                                e.get("data_com")) for e in por_ex[d])
             for e in por_ex[d]:
                 bruto = qtd * float(e["valor"])
                 liquido = bruto * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima, credito=e.get("data_com")))
@@ -954,7 +965,7 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
     fat_depois = lambda dex: _prod(f for dd, f in splits if dd > dex)
     evs_12m = [e for e in cash_evs if e["data_ex"] > um_ano and e["tipo"] in TIPOS_RENDA]
     acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"],
-                                        qtd * float(e["valor"]) / fat_depois(e["data_ex"]), nao_e_empresa(ticker)) for e in evs_12m)
+                                        qtd * float(e["valor"]) / fat_depois(e["data_ex"]), nao_e_empresa(ticker), e.get("data_com")) for e in evs_12m)
     renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima, credito=e.get("data_com")))
                     for e in evs_12m)
     nao_reinvestido = 0.0 if reinvestir else recebido

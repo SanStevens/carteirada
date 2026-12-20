@@ -971,11 +971,11 @@ def aplicar_limite_dividendos(db_path: str | None = None) -> int:
                 return float(r["valor_bruto"] or 0)
             return float(r["valor_por_ativo"] or 0) * hoje_q.get(str(r["ticker"]).upper(), 0.0)
         acima = ba.dividendos_acima_do_limite((r["ticker"], "dividendo", r["data_pagamento"] or r["data_com"] or "", bruto_real(r),
-                                               ba.nao_e_empresa(r["ticker"])) for r in rows)
+                                               ba.nao_e_empresa(r["ticker"]), r["data_com"]) for r in rows)
         mudou = 0
         for r in rows:
             pag = r["data_pagamento"] or r["data_com"] or ""
-            aliq = ba.ir_dividendo(r["ticker"], pag, acima) if not ba.nao_e_empresa(r["ticker"]) else 0.0
+            aliq = ba.ir_dividendo(r["ticker"], pag, acima, r["data_com"]) if not ba.nao_e_empresa(r["ticker"]) else 0.0
             if abs(float(r["aliquota_ir_pct"] or 0) - aliq * 100) < 1e-9:
                 continue
             if aliq == 0 and (r["regra_tributaria"] or "") not in ("BR_DIV_PF_ACIMA_50K_2026_10", "BR_DIV_PF_FAIXA_ISENTA_2026"):
@@ -1103,7 +1103,8 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
     # os 10% sobre dividendos dependem do total do mês na mesma empresa: soma tudo antes de calcular cada linha
     import bolsa_ajuste as ba
     acima = ba.dividendos_acima_do_limite(
-        (tk, tp, d_pag, float(d["valor_por_ativo"] or 0) * q, ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior"))
+        (tk, tp, d_pag, float(d["valor_por_ativo"] or 0) * q, ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior"),
+         d.get("data_com"))
         for d, tk, it, _, tp, d_pag, q, _ in pre if (d["moeda"] or "BRL").upper() == "BRL")
 
     for d, tk, it, fora_da_carteira, tp, d_pag, qtd_el, estimado in pre:
@@ -1115,7 +1116,7 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
         if tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and (d.get("regra_tributaria") or "").startswith(("BR_DIV_PF", "PADRAO", "BR_DIV_LEI")) or (
                 tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and not d.get("regra_tributaria")):
             # acima de R$ 50 mil no mês da mesma empresa (2026 em diante): 10% sobre o total; abaixo, isento
-            aliq = 0.0 if (ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior")) else ba.ir_dividendo(tk, d_pag, acima)
+            aliq = 0.0 if (ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior")) else ba.ir_dividendo(tk, d_pag, acima, d.get("data_com"))
         bruto_orig = float(d["valor_por_ativo"]) * qtd_el
         liq_orig = bruto_orig * (1.0 - aliq)
 
