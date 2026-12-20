@@ -8,6 +8,7 @@ import os
 import re
 import unicodedata
 from db import conectar, agora_iso
+from regras_ir import TICKER_B3
 
 # Taxonomia canonica interna (IDs estaveis)
 SETORES_CANONICOS = {
@@ -646,7 +647,7 @@ def _extrair_raiz_ticker(ticker: str) -> str:
     tk = re.sub(r"\.SA$", "", tk)
     tk = re.sub(r"-(USD|BRL)$", "", tk)
     # B3: PETR3, PETR4, TAEE11, BBAS3F -> raiz de 4 letras
-    m = re.fullmatch(r"([A-Z]{4})(\d{1,2})F?", tk)
+    m = re.fullmatch(rf"(?={TICKER_B3})([A-Z0-9]{{4}})(\d{{1,2}})F?", tk)
     if m:
         return m.group(1)
     return tk
@@ -704,7 +705,7 @@ def identificar_ativo(
     if reg:
         sid = reg["setor_id"]
         setor_nome, subsetor, _ = SETORES_CANONICOS[sid]
-        eh_b3 = bool(re.fullmatch(r"[A-Z]{4}\d{1,2}F?", tk))
+        eh_b3 = bool(re.fullmatch(rf"{TICKER_B3}F?", tk))
         bolsa = "B3" if eh_b3 else reg["bolsa"]
         moeda = "BRL" if eh_b3 else reg["moeda"]
         return {
@@ -730,7 +731,7 @@ def identificar_ativo(
         }
 
     # 3) Ativo fora do registro curado: agrupa por raiz B3 e normaliza setor por equivalencia
-    eh_b3 = classe in ("acao_br", "fii") or bool(re.fullmatch(r"[A-Z]{4}\d{1,2}F?", tk))
+    eh_b3 = classe in ("acao_br", "fii") or bool(re.fullmatch(rf"{TICKER_B3}F?", tk))
     if classe == "cripto":
         bolsa, pais, moeda = "GLOBAL", "GLOBAL", "USD"
         emissor_id = f"CRYPTO_{raiz}"

@@ -294,7 +294,7 @@ window.tituloPainel = function (el, texto) {
 /* Logos dos ativos: todo ticker da B3 escrito sozinho num destaque (tabela, lista, busca, página do ativo)
    ganha o logo ao lado, sem cada tela precisar saber disso. Sem logo, ficam as letras do ticker. */
 (function () {
-  const TK = /^[A-Z]{4}\d{1,2}$/;
+  const TK = /^(?=[A-Z0-9]{0,3}[A-Z])[A-Z0-9]{4}\d{1,2}$/;   // raiz pode ter número: B3SA3, B5P211, M1TA34
   const ALVOS = "td strong, td b, .ca-tk, .at-ticker, .hr-ativo > b, .hr-linha > b, .gs-item strong, .alert-item strong, .b3-lista b, .opc-chip";
   window.logoHtml = function (tk, grande) {
     return `<span class="tk-logo${grande ? " g" : ""}" aria-hidden="true"><img src="/api/logo/${tk}" alt="" loading="lazy" decoding="async"><i>${tk.slice(0, 2)}</i></span>`;
@@ -390,7 +390,7 @@ window.tituloPainel = function (el, texto) {
     const lista = JSON.parse(localStorage.getItem("pg_assistindo") || "null") || PADRAO;
     const est = typeof ESTADO !== "undefined" ? ESTADO : null; // "let" global do app.js
     const carteira = ((est && est.carteira && est.carteira.itens) || [])
-      .filter((x) => ["acao_br", "fii"].includes(x.classe) || /^[A-Z]{4}\d{1,2}$/.test(x.ticker || ""))
+      .filter((x) => ["acao_br", "fii"].includes(x.classe) || /^(?=[A-Z0-9]{0,3}[A-Z])[A-Z0-9]{4}\d{1,2}$/.test(x.ticker || ""))
       .map((x) => String(x.ticker).toUpperCase());
     return [...new Set([...lista, ...carteira])].slice(0, 12);
   }

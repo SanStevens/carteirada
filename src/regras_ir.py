@@ -25,6 +25,11 @@ import re
 from dataclasses import dataclass
 
 
+# Código de negociação da B3: raiz de 4 caracteres e 1 ou 2 dígitos. A raiz costuma ser só letras (PETR4, TAEE11), mas
+# pode ter número (B3SA3, B5P211, M1TA34, 5GTK11): pelo menos uma letra. Fracionário (F) e classe (EQMA3B) vêm depois.
+TICKER_B3 = r"(?=[A-Z0-9]{0,3}[A-Z])[A-Z0-9]{4}\d{1,2}"
+
+
 @dataclass(frozen=True)
 class Regra:
     tipo: str

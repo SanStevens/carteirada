@@ -401,6 +401,35 @@ class TestTipoPeloHistoricoDaB3(Investidor):
         self.assertEqual(imposto.classificar("MXRF11")["tipo"], "fii")
 
 
+class TestCodigoComNumeroNaRaiz(Investidor):
+    def test_extrato_traz_b3sa3_b5p211_e_bdr(self):
+        self.classe("B3SA3", "acao_br")
+        r = self.importar("02/01/2025;Compra;Mercado à Vista;-;C;B3SA3;100;12,00;1200,00\n"
+                          "02/01/2025;Compra;Mercado Fracionário;-;C;B3SA3F;5;12,00;60,00\n"
+                          "03/01/2025;Compra;Mercado à Vista;-;C;B5P211;10;100,00;1000,00\n"
+                          "03/01/2025;Compra;Mercado à Vista;-;C;M1TA34;10;50,00;500,00\n")
+        self.assertFalse(any("B3SA3" in k or "B5P211" in k or "M1TA34" in k for k in r.get("ignoradas", {})))
+        pos = imposto.posicao_em(imposto.processar(imposto._movimentos_completos(), preco_do_dia=lambda t, d: None)["posicoes"], "2025-12-31")
+        self.assertEqual({tk: p["qtd"] for tk, p in pos.items()}, {"B3SA3": 105.0, "B5P211": 10.0, "M1TA34": 10.0})
+
+    def test_preco_reconhece_como_b3(self):
+        import preco
+        self.assertEqual([preco.tipo_ativo(t) for t in ("B3SA3", "B5P211", "M1TA34", "AAPL")], ["b3", "b3", "b3", "exterior"])
+
+
+class TestJcpNaViradaDoAno(Investidor):
+    def test_jcp_creditado_em_dezembro_e_pago_no_ano_seguinte_entra_uma_vez(self):
+        self.classe("ITUB4", "acao_br")
+        self.importar("02/01/2025;Compra;Mercado à Vista;-;C;ITUB4;100;30,00;3000,00\n")
+        self.evento("ITUB4", "jcp", 20251222, valor=1.00, data_com=20251219, pagamento=20260415)
+        self.importar_mov("Credito;15/04/2026;Juros Sobre Capital Próprio;ITUB4 - ITAU;C;100;1,00;85,00\n")
+        self.assertEqual(imposto.declaracao(2025)["tributacao_exclusiva"]["jcp_bruto"], 100.0)
+        self.assertEqual(imposto.declaracao(2026)["tributacao_exclusiva"]["jcp_bruto"], 0)
+
+    def test_data_com_estimada_e_o_pregao_anterior(self):
+        self.assertEqual([imposto._dia_util_anterior(d) for d in (20250303, 20260102)], [20250228, 20251230])
+
+
 class TestProventosDoExtrato(Investidor):
     def setUp(self):
         super().setUp()

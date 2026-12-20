@@ -4,6 +4,7 @@ import re
 import time
 import urllib.request
 from datetime import datetime, timezone, timedelta
+from regras_ir import TICKER_B3
 
 BRT = timezone(timedelta(hours=-3))
 HEADERS = {
@@ -70,7 +71,7 @@ def listar_mercado_b3(force: bool = False, limite: int = 600) -> dict:
             continue
         tk = str(d[0]).upper()
         # Ignora fracionarios terminados em F
-        if re.fullmatch(r"[A-Z]{4}\d{1,2}F", tk):
+        if re.fullmatch(rf"{TICKER_B3}F", tk):
             continue
         desc = str(d[1] or tk)
         tipo_tv = str(d[2] or "stock")

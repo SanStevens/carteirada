@@ -31,8 +31,9 @@ from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
 
 from db import agora_iso, conectar
+from regras_ir import TICKER_B3
 
-TICKER_RE = re.compile(r"^[A-Z]{4}\d{1,2}[A-Z]?$")
+TICKER_RE = re.compile(rf"^{TICKER_B3}[A-Z]?$")
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 

@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta
 
 from db import conectar, agora_iso
 import lancamentos
+from regras_ir import TICKER_B3
 
 VALIDADE_PENDENTE_MIN = 30
 
@@ -130,7 +131,7 @@ def resolver_ticker(trecho: str, db_path=None) -> dict | None:
     if not bruto:
         return None
     meus = _carteira_tickers(db_path)
-    m = re.search(r"\b([A-Z]{4}\d{1,2})F?\b", _sem_acento(bruto).upper())
+    m = re.search(rf"\b({TICKER_B3})F?\b", _sem_acento(bruto).upper())
     if m:
         tk = m.group(1)
         if tk in meus or _na_memoria(tk, db_path):

@@ -4,6 +4,7 @@ import re
 import urllib.request
 from db import conectar, agora_iso
 from identidade import identificar_ativo
+from regras_ir import TICKER_B3
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
@@ -50,7 +51,7 @@ def atualizar_fundamentos() -> dict:
         tk = r["ticker"].strip().upper()
         if r["classe"] == "acao_br":
             br_syms.append(f"BMFBOVESPA:{tk}")
-        elif not re.fullmatch(r"[A-Z]{4}\d{1,2}", tk):
+        elif not re.fullmatch(TICKER_B3, tk):
             us_syms.append(f"NASDAQ:{tk}")
             us_syms.append(f"NYSE:{tk}")
 

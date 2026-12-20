@@ -19,6 +19,7 @@ import urllib.request
 from datetime import datetime, timezone, timedelta
 
 from db import conectar, agora_iso, hoje_iso
+from regras_ir import TICKER_B3
 
 BRT = timezone(timedelta(hours=-3))
 HEADERS = {
@@ -267,7 +268,7 @@ def _buscar_universo_tv_b3(page_size: int = 500) -> tuple[list[dict], int]:
             item = dict(zip(TV_COLUMNS, vals))
             tk = str(item["name"]).strip().upper()
             # Elimina duplicatas de mercado fracionário (*F) e registros repetidos
-            if re.fullmatch(r"[A-Z]{4}\d{1,2}F", tk) or tk in vistos:
+            if re.fullmatch(rf"{TICKER_B3}F", tk) or tk in vistos:
                 continue
             vistos.add(tk)
             todos.append(item)
@@ -358,7 +359,7 @@ def sincronizar_memoria_mercado(
 
     for r in brutos:
         tk = str(r.get("name") or r.get("ticker") or "").strip().upper()
-        if not tk or re.fullmatch(r"[A-Z]{4}\d{1,2}F", tk):
+        if not tk or re.fullmatch(rf"{TICKER_B3}F", tk):
             continue
         desc = str(r.get("description") or r.get("nome") or tk).strip()
         desc_norm = normalizar_texto(desc)

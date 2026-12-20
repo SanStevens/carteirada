@@ -28,6 +28,7 @@ from datetime import date, datetime, timezone, timedelta
 import rede  # noqa: F401  (conexão que não empaca em endereço morto)
 from db import conectar, agora_iso, hoje_iso
 from renda_fixa import avaliar_renda_fixa
+from regras_ir import TICKER_B3
 
 BRT = timezone(timedelta(hours=-3))
 HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
@@ -108,7 +109,7 @@ def _simbolo_yahoo(ticker: str, classe: str = "acao_br") -> str:
     if classe == "cripto" or tk in ("BTC", "ETH", "SOL", "BNB", "XRP"):
         base = tk.replace("-USD", "").replace("-BRL", "")
         return f"{base}-USD"
-    if classe in ("acao_br", "fii") or re.fullmatch(r"[A-Z]{4}\d{1,2}", tk):
+    if classe in ("acao_br", "fii") or re.fullmatch(TICKER_B3, tk):
         return f"{tk}.SA"
     return tk
 

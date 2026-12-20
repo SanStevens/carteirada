@@ -19,6 +19,7 @@ import urllib.request
 import zipfile
 from db import conectar, agora_iso, BASE_DIR
 from identidade import identificar_ativo, EMISSORES_CONHECIDOS
+from regras_ir import TICKER_B3
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
@@ -108,7 +109,7 @@ def atualizar_demonstracoes(tickers_extras: list[tuple[str, str]] | None = None,
 
     br_syms, us_syms = [], []
     for tk, cls in lista:
-        if cls == "acao_br" or re.fullmatch(r"[A-Z]{4}\d{1,2}", tk):
+        if cls == "acao_br" or re.fullmatch(TICKER_B3, tk):
             br_syms.append(f"BMFBOVESPA:{tk}")
         else:
             us_syms.append(f"NASDAQ:{tk}")

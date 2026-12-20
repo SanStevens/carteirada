@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
+from regras_ir import TICKER_B3
 
 _B3: dict[str, tuple[float, dict | None]] = {}
 TTL_B3_S = 60
@@ -84,7 +85,7 @@ def _dt(s: str | None) -> datetime | None:
 
 
 INDICES_B3 = {"IBOV", "IFIX", "SMLL", "IDIV", "IBXX", "IBXL", "IBRA", "IMAT", "ICON", "IFNC", "UTIL", "IEEX", "IMOB", "INDX", "BDRX", "IGCX", "ISEE"}
-_RE_B3 = re.compile(r"[A-Z]{4}\d{1,2}[A-Z]?")
+_RE_B3 = re.compile(rf"{TICKER_B3}[A-Z]?")
 _UA = {"User-Agent": "Mozilla/5.0 (Carteirada local)"}
 
 

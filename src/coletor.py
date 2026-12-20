@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from db import conectar, agora_iso, get_config, set_config
 from noticias_nlp import (classificar_noticia_contextual, normalizar_titulo_dedup, extrair_fonte_original,
                           secao_noticia, noticia_fora_do_assunto)
+from regras_ir import TICKER_B3
 
 BRT = timezone(timedelta(hours=-3))
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -44,7 +45,7 @@ def _eh_ativo_b3(ticker: str, classe: str) -> bool:
     t = ticker.strip().upper()
     if classe in ("acao_br", "fii", "etf"):
         return True
-    return classe == "exterior" and bool(re.fullmatch(r"[A-Z]{4}\d{1,2}", t))
+    return classe == "exterior" and bool(re.fullmatch(TICKER_B3, t))
 
 
 def buscar_b3_oficial(ticker: str) -> dict | None:
@@ -501,7 +502,7 @@ def buscar_candles(ticker: str, periodo: str = "3m") -> dict:
 
     if tk in ("IBOV", "^BVSP"):
         sym = "^BVSP"
-    elif re.fullmatch(r"[A-Z]{4}\d{1,2}", tk):
+    elif re.fullmatch(TICKER_B3, tk):
         sym = f"{tk}.SA"
     else:
         sym = tk

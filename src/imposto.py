@@ -657,11 +657,22 @@ def _origem(compras: list[tuple[str, str]], data_com: str) -> str:
     return "lancada"
 
 
+def _dia_util_anterior(ymd: int) -> int:
+    """Data com que a fonte não publicou: o pregão anterior à data ex (20250303 → 20250228; 20260102 → 20251230)."""
+    from opcoes import dia_util
+    s = str(ymd)
+    d = date(int(s[:4]), int(s[4:6]), int(s[6:8])) - timedelta(days=1)
+    while not dia_util(d):
+        d -= timedelta(days=1)
+    return int(d.strftime("%Y%m%d"))
+
+
 def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]:
     """Proventos do ano, na quantidade que a pessoa tinha na data com: dividendo e rendimento pela data de pagamento,
     JCP pela data do crédito (data com), como no informe de rendimentos da empresa."""
     from bolsa_historica import conectar as conectar_bolsa
     out = []
+    de_outro_ano: list[dict] = []   # JCP creditado no ano anterior e pago neste: já foi declarado lá
     ini, fim = ano * 10000 + 101, ano * 10000 + 1231
     origens = _origens_do_livro()
     try:
@@ -702,13 +713,15 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                     evs = [e for e in evs if e["fonte"] == "fundamentus"]
             for e in evs:
                 pag = e["data_pagamento"] or e["data_ex"]
-                dc = e["data_com"] or (e["data_ex"] - 1 if e["data_ex"] else None)
+                dc = e["data_com"] or (_dia_util_anterior(e["data_ex"]) if e["data_ex"] else None)
                 if not pag or not dc:
                     continue
                 # JCP é do ano em que a empresa creditou (data com): creditado e não pago em 31/12 também vai em Bens e
                 # Direitos (grupo 99, código 07). Dividendo e rendimento são do ano em que caíram na conta.
                 if e["tipo"] == "jcp":
                     if not (ini <= int(dc) <= fim):
+                        if int(dc) < ini and ini <= pag <= fim:
+                            de_outro_ano.append({"ticker": tk, "pagamento": f"{str(pag)[:4]}-{str(pag)[4:6]}-{str(pag)[6:8]}"})
                         continue
                 elif not (ini <= pag <= fim):
                     continue
@@ -725,7 +738,7 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
     finally:
         if c is not None:
             c.close()
-    out = _conferir_com_extrato(out, ano, tickers)
+    out = _conferir_com_extrato(out, ano, tickers, de_outro_ano)
     # retenção depois de juntar todos: os 10% sobre dividendos dependem do total do mês na mesma empresa (a mesma regra
     # da aba Proventos e do card da carteira)
     import bolsa_ajuste as ba
@@ -756,7 +769,7 @@ def _proventos_do_extrato(tickers: set) -> dict[str, list[dict]]:
     return out
 
 
-def _conferir_com_extrato(out: list[dict], ano: int, tickers: set) -> list[dict]:
+def _conferir_com_extrato(out: list[dict], ano: int, tickers: set, de_outro_ano: list[dict] | None = None) -> list[dict]:
     """O extrato de Movimentação diz o que caiu na conta; a memória da bolsa é estimativa. Pagamento achado nos dois
     (mesmo papel e tipo, até 7 dias de diferença) fica com o valor do extrato; o que só o extrato tem entra; o que só a
     memória tem fica, marcado, quando o extrato cobre aquele período (a pessoa confere)."""
@@ -783,6 +796,13 @@ def _conferir_com_extrato(out: list[dict], ano: int, tickers: set) -> list[dict]
             p["quantidade"] = e["quantidade"]
         if e["valor_unitario"]:
             p["valor_por_papel"] = e["valor_unitario"]
+    # JCP creditado no ano anterior e pago neste: o crédito do extrato é dele, e ele já entrou na declaração do ano do
+    # crédito. Sem isso o mesmo JCP entraria de novo aqui como "só no extrato".
+    for j in de_outro_ano or []:
+        cands = [i for i, e in enumerate(ext.get(j["ticker"], [])) if (j["ticker"], i) not in usados and e["tipo"] == "jcp"
+                 and abs((_d.fromisoformat(e["data"]) - _d.fromisoformat(j["pagamento"])).days) <= 7]
+        if cands:
+            usados.add((j["ticker"], cands[0]))
     for tk, lst in ext.items():   # pago, mas a memória da bolsa não tem: entra pelo extrato
         for i, e in enumerate(lst):
             if (tk, i) in usados or not (f"{ano}-01-01" <= e["data"] <= f"{ano}-12-31"):
