@@ -123,6 +123,42 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                     rf["diferenca_mercado_curva_rs"] = round(valor_atual - rf["valor_curva"], 2)
                     d["origem_preco"] = f"Tesouro Direto · preço de resgate de {mm['data_preco'][8:10]}/{mm['data_preco'][5:7]}"
                     d["status_preco"] = "OBSERVADO"
+            # líquido se resgatasse hoje: IOF até o 29º dia e IR regressivo de cada aporte pela idade dele
+            # (LCI, LCA, CRI, CRA, LIG, debênture incentivada e poupança: isentos de IR)
+            try:
+                from datetime import date
+                from renda_fixa import imposto_no_resgate, isento_de_ir
+                isento = isento_de_ir(d.get("ticker"), d.get("nome"))
+                hoje_d = date.today()
+                positivos = [(dia, v) for dia, v in tranches if v > 0 and dia]
+                ganho_total = valor_atual - investido
+                curvas = []
+                for dia, v in positivos:
+                    try:
+                        dias = (hoje_d - date.fromisoformat(str(dia)[:10])).days
+                    except ValueError:
+                        dias = 0
+                    peso = (avaliar_renda_fixa(capital_investido=v, indexador=d.get("indexador") or "PRE", taxa_anual=float(d.get("taxa_anual") or 0),
+                                               selic_aa=selic, ipca_12m=ipca, data_aplicacao=dia, db_path=db_path)["valor_curva"] - v) if len(positivos) > 1 else 1.0
+                    curvas.append((dias, max(0.0, peso)))
+                soma = sum(p_ for _, p_ in curvas)
+                iof = ir = 0.0
+                for dias, p_ in curvas:
+                    parte = ganho_total * (p_ / soma) if soma > 0 else (ganho_total if len(curvas) == 1 else 0.0)
+                    t = imposto_no_resgate(parte, dias, isento)
+                    iof += t["iof_rs"]
+                    ir += t["ir_rs"]
+                if not curvas and ganho_total > 0 and not isento:
+                    # sem data de aplicação não dá para saber a faixa: estima pela maior (22,5%), sem IOF
+                    ir = ganho_total * 0.225
+                rf["imposto_resgate"] = {
+                    "isento_ir": isento, "ir_rs": round(ir, 2), "iof_rs": round(iof, 2),
+                    "aliquota_ir_pct": (None if isento else imposto_no_resgate(1, curvas[0][0], False)["aliquota_ir_pct"]) if len(curvas) == 1 else None,
+                    "valor_liquido": round(valor_atual - ir - iof, 2),
+                    "sem_data": not curvas,
+                }
+            except Exception:
+                pass
             preco_usado = (valor_atual / qtd) if qtd > 0 else valor_atual
             d["taxa_estimada_aa"] = rf["taxa_efetiva_aa"]
             d["preco_referencia"] = round(preco_usado, 2)

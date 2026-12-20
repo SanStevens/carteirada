@@ -142,8 +142,11 @@ def _registrar_disparo(
     severidade: str = "info",
     chave_extra: str = "",
     db_path: str | None = None,
+    uma_vez: bool = False,
 ) -> bool:
-    referencia = "" if tipo == "regra_visual" else hoje_iso()
+    # alerta de um acontecimento (provento anunciado, data-com, notícia, cruzamento de médias de um pregão) avisa uma
+    # vez só; alerta de situação (preço abaixo do alvo, carteira caindo no dia) pode voltar a avisar em outro dia
+    referencia = "" if (uma_vez or tipo == "regra_visual") else hoje_iso()
     chave = f"{regra_id}|{tipo}|{ticker.upper()}|{referencia}|{chave_extra or titulo[:40]}"
     with conectar(db_path) as conn:
         cur = conn.execute(
@@ -223,7 +226,7 @@ def _avaliar_dividendo_anunciado(reg: dict, db_path: str | None) -> bool:
                 reg["id"], "dividendo_anunciado", r["ticker"],
                 f"Provento anunciado: {r['ticker']} ({r['tipo_evento']})",
                 _frase_provento(r["id"], db_path),
-                "positivo", chave_extra=f"prov_{r['id']}", db_path=db_path,
+                "positivo", uma_vez=True, chave_extra=f"prov_{r['id']}", db_path=db_path,
             ):
                 disparou = True
     return disparou
@@ -247,7 +250,7 @@ def _avaliar_data_com_proxima(reg: dict, db_path: str | None) -> bool:
             reg["id"], "data_com_proxima", r["ticker"],
             f"Data-Com próxima em {r['ticker']} ({'/'.join(reversed(str(r['data_com'])[:10].split('-')))})",
             _frase_provento(r["id"], db_path),
-            "info", chave_extra=f"dcom_{r['id']}_{r['data_com']}", db_path=db_path,
+            "info", uma_vez=True, chave_extra=f"dcom_{r['id']}_{r['data_com']}", db_path=db_path,
         ):
             disparou = True
     return disparou
@@ -271,7 +274,7 @@ def _avaliar_pagamento_proximo(reg: dict, db_path: str | None) -> bool:
             reg["id"], "pagamento_proximo", r["ticker"],
             f"Pagamento próximo em {r['ticker']} ({'/'.join(reversed(str(r['data_pagamento'])[:10].split('-')))})",
             _frase_provento(r["id"], db_path),
-            "positivo", chave_extra=f"dpag_{r['id']}_{r['data_pagamento']}", db_path=db_path,
+            "positivo", uma_vez=True, chave_extra=f"dpag_{r['id']}_{r['data_pagamento']}", db_path=db_path,
         ):
             disparou = True
     return disparou
@@ -309,7 +312,7 @@ def _avaliar_variacao_dividendo(reg: dict, direcao: str, db_path: str | None) ->
                 reg["id"], "reducao_dividendo", t,
                 f"Redução de dividendo em {t} ({var_pct:.1f}%)",
                 f"Provento caiu de R$ {ant:.4f} para R$ {atual:.4f} ({var_pct:.1f}%).",
-                "atencao", chave_extra=f"red_{lst[0]['id']}_{lst[1]['id']}", db_path=db_path,
+                "atencao", uma_vez=True, chave_extra=f"red_{lst[0]['id']}_{lst[1]['id']}", db_path=db_path,
             ):
                 disparou = True
         elif direcao == "aumento" and var_pct >= lim_pct:
@@ -317,7 +320,7 @@ def _avaliar_variacao_dividendo(reg: dict, direcao: str, db_path: str | None) ->
                 reg["id"], "aumento_dividendo", t,
                 f"Aumento de dividendo em {t} (+{var_pct:.1f}%)",
                 f"Provento subiu de R$ {ant:.4f} para R$ {atual:.4f} (+{var_pct:.1f}%).",
-                "positivo", chave_extra=f"aum_{lst[0]['id']}_{lst[1]['id']}", db_path=db_path,
+                "positivo", uma_vez=True, chave_extra=f"aum_{lst[0]['id']}_{lst[1]['id']}", db_path=db_path,
             ):
                 disparou = True
     return disparou
@@ -347,7 +350,7 @@ def _avaliar_alteracao_payout(reg: dict, db_path: str | None) -> bool:
                 reg["id"], "alteracao_payout", t,
                 f"Payout elevado em {t} ({pay_atual:.1f}%)",
                 f"Payout no período {lst[0][0]} atingiu {pay_atual:.1f}% (limite {payout_max}%).",
-                "atencao", chave_extra=f"paymax_{lst[0][0]}", db_path=db_path,
+                "atencao", uma_vez=True, chave_extra=f"paymax_{lst[0][0]}", db_path=db_path,
             ):
                 disparou = True
         elif len(lst) >= 2:
@@ -357,7 +360,7 @@ def _avaliar_alteracao_payout(reg: dict, db_path: str | None) -> bool:
                     reg["id"], "alteracao_payout", t,
                     f"Alteração de payout em {t} ({diff_pp:+.1f} p.p.)",
                     f"Payout mudou de {lst[1][1]:.1f}% ({lst[1][0]}) para {pay_atual:.1f}% ({lst[0][0]}).",
-                    "atencao", chave_extra=f"payvar_{lst[0][0]}_{lst[1][0]}", db_path=db_path,
+                    "atencao", uma_vez=True, chave_extra=f"payvar_{lst[0][0]}_{lst[1][0]}", db_path=db_path,
                 ):
                     disparou = True
     return disparou
@@ -462,7 +465,7 @@ def _avaliar_tecnico_direto(reg: dict, tp: str, radar_cache: list, db_path: str 
                         return _registrar_disparo(
                             reg["id"], tp, tk, f"Cruzamento técnico de {lado} em {tk}",
                             f"SMA{curta} ({c_now:.2f}) cruzou SMA{longa} ({l_now:.2f}) para {lado}.",
-                            "atencao", chave_extra=f"cruz_{lado}_{rows[-1]['data']}", db_path=db_path,
+                            "atencao", uma_vez=True, chave_extra=f"cruz_{lado}_{rows[-1]['data']}", db_path=db_path,
                         )
             elif tp == "volatilidade":
                 lim_vol = float(p.get("vol_min_pct") or 35.0)
@@ -474,7 +477,7 @@ def _avaliar_tecnico_direto(reg: dict, tp: str, radar_cache: list, db_path: str 
                         return _registrar_disparo(
                             reg["id"], tp, tk, f"Volatilidade elevada em {tk} ({vol_aa:.1f}% a.a.)",
                             f"Volatilidade anualizada (20d) de {tk} atingiu {vol_aa:.1f}% (limite {lim_vol:.1f}%).",
-                            "atencao", chave_extra=f"vol_{rows[-1]['data']}", db_path=db_path,
+                            "atencao", uma_vez=True, chave_extra=f"vol_{rows[-1]['data']}", db_path=db_path,
                         )
             elif tp == "volume":
                 mult = float(p.get("mult_media") or 2.0)
@@ -484,7 +487,7 @@ def _avaliar_tecnico_direto(reg: dict, tp: str, radar_cache: list, db_path: str 
                     return _registrar_disparo(
                         reg["id"], tp, tk, f"Volume anormal em {tk} ({rel:.1f}x média)",
                         f"Volume de {tk} atingiu {rel:.2f}x a média de 20 pregões.",
-                        "atencao", chave_extra=f"volm_{rows[-1]['data']}", db_path=db_path,
+                        "atencao", uma_vez=True, chave_extra=f"volm_{rows[-1]['data']}", db_path=db_path,
                     )
             elif tp == "rompimento":
                 jan = int(p.get("janela") or 20)
@@ -495,13 +498,13 @@ def _avaliar_tecnico_direto(reg: dict, tp: str, radar_cache: list, db_path: str 
                         return _registrar_disparo(
                             reg["id"], tp, tk, f"Rompimento de resistência em {tk}",
                             f"Fechamento R$ {closes[-1]:.2f} superou máxima de {jan} pregões (R$ {max_ant:.2f}).",
-                            "positivo", chave_extra=f"romp_alta_{rows[-1]['data']}", db_path=db_path,
+                            "positivo", uma_vez=True, chave_extra=f"romp_alta_{rows[-1]['data']}", db_path=db_path,
                         )
                     if closes[-1] < min_ant:
                         return _registrar_disparo(
                             reg["id"], tp, tk, f"Perda de suporte em {tk}",
                             f"Fechamento R$ {closes[-1]:.2f} perdeu mínima de {jan} pregões (R$ {min_ant:.2f}).",
-                            "atencao", chave_extra=f"romp_baixa_{rows[-1]['data']}", db_path=db_path,
+                            "atencao", uma_vez=True, chave_extra=f"romp_baixa_{rows[-1]['data']}", db_path=db_path,
                         )
         return False
 
@@ -543,7 +546,7 @@ def _avaliar_noticia(reg: dict, db_path: str | None) -> bool:
             continue
         if _registrar_disparo(
             reg["id"], "noticia", nr["ticker"] or tk or "MERCADO", f"Notícia direcional: {nr['direcao']}",
-            nr["titulo"], "atencao", chave_extra=f"not_{nr['id']}", db_path=db_path,
+            nr["titulo"], "atencao", uma_vez=True, chave_extra=f"not_{nr['id']}", db_path=db_path,
         ):
             return True
     return False
@@ -635,7 +638,7 @@ def _avaliar_noticia_carteira(reg: dict, db_path: str | None) -> bool:
         if t not in meus:
             continue
         if _registrar_disparo(reg["id"], "noticia_carteira", t, f"Notícia de {t}", f"{nr['titulo']}" + (f" ({nr['fonte']})" if nr["fonte"] else ""),
-                              "info", chave_extra=f"notc_{nr['id']}", db_path=db_path):
+                              "info", uma_vez=True, chave_extra=f"notc_{nr['id']}", db_path=db_path):
             disparou = True
             break   # uma por rodada: não vira enxurrada de mensagem
     return disparou
@@ -676,7 +679,7 @@ def _avaliar_demonstracao(reg: dict, db_path: str | None) -> bool:
             reg["id"], "demonstracao", r["ticker"],
             f"Nova demonstração financeira: {r['ticker']} ({r['periodo']})",
             f"Demonstração {r['tipo_periodo']} ({r['periodo']}) atualizada em {r['atualizado_em']} via {r['fonte'] or 'CVM'}.",
-            "info", chave_extra=f"demo_{r['ticker']}_{r['periodo']}_{r['tipo_periodo']}", db_path=db_path,
+            "info", uma_vez=True, chave_extra=f"demo_{r['ticker']}_{r['periodo']}_{r['tipo_periodo']}", db_path=db_path,
         ):
             disparou = True
     return disparou
@@ -814,7 +817,7 @@ def avaliar_alertas(db_path: str | None = None, agora_dt: datetime | None = None
         if _registrar_disparo(
             None, tp, al["ticker"], f"{al['evento']}: {al['ticker']}",
             f"{al['ticker']} paga {por_acao} por ação em {dia(al['data_pagamento'])}. Vale para quem tinha o papel em {dia(al['data_com'])} (data-com).",
-            "info", chave_extra=f"{al['data_com']}|{al['data_pagamento']}", db_path=db_path,
+            "info", uma_vez=True, chave_extra=f"{al['data_com']}|{al['data_pagamento']}", db_path=db_path,
         ):
             novos += 1
 

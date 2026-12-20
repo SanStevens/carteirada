@@ -30,6 +30,12 @@ class TestAlertasV3(unittest.TestCase):
         av2 = avaliar_alertas(db_path=db)
         self.assertEqual(av2["novos_disparos"], 0)
 
+        # no dia seguinte, o mesmo provento anunciado e a mesma data-com não avisam de novo (antes avisavam todo dia)
+        from unittest import mock
+        amanha = (date.today() + timedelta(days=1)).strftime("%Y-%m-%d")
+        with mock.patch("alertas.hoje_iso", return_value=amanha):
+            self.assertEqual(avaliar_alertas(db_path=db)["novos_disparos"], 0)
+
         lista = listar_alertas(apenas_nao_lidos=True, db_path=db)
         self.assertEqual(len(lista), 1)
         marcar_alerta_lido(lista[0]["id"], db_path=db)

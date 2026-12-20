@@ -1,7 +1,7 @@
 """Motor matemático de Renda Fixa — Carteirada V2.0.
 
 Implementa:
-- Contagem de dias úteis (convenção ANBIMA 252 DU/ano + feriados nacionais fixos).
+- Contagem de dias úteis (convenção ANBIMA 252 DU/ano, com Carnaval, Sexta-feira Santa e Corpus Christi).
 - Marcação na curva para SELIC, CDI (% CDI), IPCA+ e Prefixado.
 - Valor presente de fluxos (bullet ou cupons semestrais).
 - Duration de Macaulay, Duration Modificada e Convexidade.
@@ -39,17 +39,64 @@ def _parse_date(s: str | date | None) -> date | None:
     return None
 
 
+_FERIADOS_ANO: dict[int, set] = {}
+
+
+def feriados_nacionais(ano: int) -> set:
+    """Feriados bancários nacionais (calendário da ANBIMA, base dos 252 dias úteis da renda fixa): os fixos mais Carnaval
+    (segunda e terça), Sexta-feira Santa e Corpus Christi. Consciência Negra é nacional desde 2024. Véspera de Natal e
+    último dia do ano fecham a bolsa, mas não os bancos: o CDI corre."""
+    if ano not in _FERIADOS_ANO:
+        from opcoes import _pascoa
+        p = _pascoa(ano)
+        fixos = {date(ano, m, d) for m, d in FERIADOS_FIXOS if (m, d) != (11, 20) or ano >= 2024}
+        _FERIADOS_ANO[ano] = fixos | {p - timedelta(days=48), p - timedelta(days=47), p - timedelta(days=2), p + timedelta(days=60)}
+    return _FERIADOS_ANO[ano]
+
+
+def dia_util(d: date) -> bool:
+    return d.weekday() < 5 and d not in feriados_nacionais(d.year)
+
+
 def dias_uteis_entre(d_ini: date, d_fim: date) -> int:
-    """Conta dias úteis no padrão brasileiro (exclui sábados, domingos e feriados fixos)."""
+    """Dias úteis depois de `d_ini` até `d_fim` (inclusive), no calendário da ANBIMA."""
     if d_fim <= d_ini:
         return 0
     du = 0
     cur = d_ini + timedelta(days=1)
     while cur <= d_fim:
-        if cur.weekday() < 5 and (cur.month, cur.day) not in FERIADOS_FIXOS:
-            du += 1
+        du += dia_util(cur)
         cur += timedelta(days=1)
     return du
+
+
+def _dias_de_juro(d_apl: date, hoje: date) -> list[date]:
+    """Dias úteis cuja taxa rende o dinheiro entre a aplicação e hoje: a taxa de um dia remunera daquele dia para o
+    próximo, então entra o dia da aplicação e não entra o de hoje (que nem foi publicado ainda)."""
+    out, cur = [], d_apl
+    while cur < hoje:
+        if dia_util(cur):
+            out.append(cur)
+        cur += timedelta(days=1)
+    return out
+
+
+def _acumular_diario(rows, dias: list[date], fator_do_dia) -> tuple[float, int, int]:
+    """Aplica a taxa diária publicada de cada dia; dia ainda sem taxa publicada (os últimos, o BC publica no dia
+    seguinte) repete a última conhecida. Devolve (fator, dias observados, dias estimados)."""
+    mapa = {str(r["data"])[:10]: float(r["valor"]) for r in rows}
+    fator, obs, est, ultimo = 1.0, 0, 0, None
+    for d in dias:
+        v = mapa.get(d.isoformat())
+        if v is None:
+            if ultimo is None:
+                continue
+            v, est = ultimo, est + 1
+        else:
+            obs += 1
+        ultimo = v
+        fator *= fator_do_dia(v)
+    return fator, obs, est
 
 
 def calcular_taxa_efetiva_aa(
@@ -113,20 +160,18 @@ def marcar_na_curva_por_competencia(
     with conectar(db_path) as conn:
         if idx == "SELIC":
             rows = conn.execute(
-                "SELECT data, valor FROM macro_historico WHERE chave = 'selic_diaria' AND data > ? AND data <= ? ORDER BY data ASC",
+                "SELECT data, valor FROM macro_historico WHERE chave = 'selic_diaria' AND data >= ? AND data < ? ORDER BY data ASC",
                 (d_ini_s, d_fim_s),
             ).fetchall()
             if rows:
-                fator = 1.0
                 spread_dia = (1.0 + taxa / 100.0) ** (1.0 / 252.0)
-                for r in rows:
-                    fator *= (1.0 + float(r["valor"]) / 100.0) * spread_dia
-                val = capital_investido * fator
+                fator, obs, est = _acumular_diario(rows, _dias_de_juro(d_apl, hoje), lambda v: (1.0 + v / 100.0) * spread_dia)
                 return {
-                    "valor_curva": round(val, 2),
-                    "dias_uteis_observados": len(rows),
+                    "valor_curva": round(capital_investido * fator, 2),
+                    "dias_uteis_observados": obs,
                     "status": "OBSERVADO",
-                    "nota": f"Acumulado por competência com {len(rows)} taxas diárias reais da Selic (BCB SGS 11).",
+                    "nota": f"Acumulado por competência com {obs} taxas diárias reais da Selic (BCB SGS 11)"
+                            + (f" e {est} dia(s) ainda sem taxa publicada, pela última conhecida." if est else "."),
                 }
             # Fallback para selic meta diaria (SGS 432)
             rows_m = conn.execute(
@@ -137,17 +182,14 @@ def marcar_na_curva_por_competencia(
                 mapa = {r["data"]: float(r["valor"]) for r in rows_m}
                 fator = 1.0
                 ultimo_v = float(rows_m[0]["valor"])
-                cur = d_apl + timedelta(days=1)
                 du = 0
-                while cur <= hoje:
-                    if cur.weekday() < 5 and (cur.month, cur.day) not in FERIADOS_FIXOS:
-                        ds = cur.strftime("%Y-%m-%d")
-                        if ds in mapa:
-                            ultimo_v = mapa[ds]
-                        taxa_aa = (1.0 + ultimo_v / 100.0) * (1.0 + taxa / 100.0) - 1.0
-                        fator *= (1.0 + max(-0.99, taxa_aa)) ** (1.0 / 252.0)
-                        du += 1
-                    cur += timedelta(days=1)
+                for cur in _dias_de_juro(d_apl, hoje):
+                    ds = cur.strftime("%Y-%m-%d")
+                    if ds in mapa:
+                        ultimo_v = mapa[ds]
+                    taxa_aa = (1.0 + ultimo_v / 100.0) * (1.0 + taxa / 100.0) - 1.0
+                    fator *= (1.0 + max(-0.99, taxa_aa)) ** (1.0 / 252.0)
+                    du += 1
                 if du > 0:
                     return {
                         "valor_curva": round(capital_investido * fator, 2),
@@ -158,20 +200,19 @@ def marcar_na_curva_por_competencia(
 
         elif idx == "CDI":
             rows = conn.execute(
-                "SELECT data, valor FROM macro_historico WHERE chave = 'cdi_diario' AND data > ? AND data <= ? ORDER BY data ASC",
+                "SELECT data, valor FROM macro_historico WHERE chave = 'cdi_diario' AND data >= ? AND data < ? ORDER BY data ASC",
                 (d_ini_s, d_fim_s),
             ).fetchall()
             if rows:
-                fator = 1.0
                 pct_cdi = (taxa / 100.0) if taxa > 20.0 else 1.0
                 spread_dia = 1.0 if taxa > 20.0 else ((1.0 + taxa / 100.0) ** (1.0 / 252.0))
-                for r in rows:
-                    fator *= (1.0 + (float(r["valor"]) / 100.0) * pct_cdi) * spread_dia
+                fator, obs, est = _acumular_diario(rows, _dias_de_juro(d_apl, hoje), lambda v: (1.0 + (v / 100.0) * pct_cdi) * spread_dia)
                 return {
                     "valor_curva": round(capital_investido * fator, 2),
-                    "dias_uteis_observados": len(rows),
+                    "dias_uteis_observados": obs,
                     "status": "OBSERVADO",
-                    "nota": f"Acumulado por competência com {len(rows)} taxas diárias reais do CDI (BCB SGS 12).",
+                    "nota": f"Acumulado por competência com {obs} taxas diárias reais do CDI (BCB SGS 12)"
+                            + (f" e {est} dia(s) ainda sem taxa publicada, pela última conhecida." if est else "."),
                 }
 
         elif idx == "IPCA":
@@ -181,16 +222,32 @@ def marcar_na_curva_por_competencia(
                 (d_ini_mes, d_fim_s),
             ).fetchall()
             if rows:
-                fator_inf = 1.0
-                for r in rows:
-                    fator_inf *= (1.0 + float(r["valor"]) / 100.0)
+                # cada mês entra na proporção dos dias úteis em que o dinheiro esteve aplicado nele (aplicou no dia 28,
+                # leva só o fim do mês); mês ainda sem IPCA publicado usa o último conhecido, na mesma proporção
+                mapa = {str(r["data"])[:7]: float(r["valor"]) for r in rows}
+                fator_inf, ultimo, est = 1.0, float(rows[0]["valor"]), 0
+                m = date(d_apl.year, d_apl.month, 1)
+                while m <= hoje:
+                    prox = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+                    du_mes = dias_uteis_entre(m - timedelta(days=1), prox - timedelta(days=1))
+                    ini, fim = max(m, d_apl), min(prox, hoje)
+                    du_aplicado = len(_dias_de_juro(ini, fim)) if fim > ini else 0
+                    v = mapa.get(m.strftime("%Y-%m"))
+                    if v is None:
+                        v, est = ultimo, est + 1
+                    ultimo = v
+                    if du_mes and du_aplicado:
+                        fator_inf *= (1.0 + v / 100.0) ** (du_aplicado / du_mes)
+                    m = prox
                 du = dias_uteis_entre(d_apl, hoje)
                 fator_real = (1.0 + taxa / 100.0) ** (du / 252.0)
                 return {
                     "valor_curva": round(capital_investido * fator_inf * fator_real, 2),
                     "dias_uteis_observados": du,
                     "status": "CALCULADO",
-                    "nota": f"Acumulado com {len(rows)} meses reais de IPCA (BCB SGS 433) + juro real {taxa:.2f}% a.a.",
+                    "nota": f"Acumulado com {len(rows)} meses reais de IPCA (BCB SGS 433), pro rata pelos dias úteis"
+                            + (f", {est} mês(es) ainda sem IPCA publicado pelo último conhecido," if est else "")
+                            + f" + juro real {taxa:.2f}% a.a.",
                 }
     return None
 
@@ -392,3 +449,43 @@ def simular_choque_juros_rf(
         "formula": formula,
         "explicacao": f"Marcação a mercado ({metodo}): {mtm_dec * 100:+.2f}% para choque de {delta_juros_pp:+.2f} p.p.",
     }
+
+
+# ---------------------------------------------------------------- imposto de renda e IOF (pessoa física)
+
+# IOF regressivo sobre o rendimento de resgate antes de 30 dias corridos (Decreto 6.306/2007, anexo): % do dia 1 ao 29
+IOF_REGRESSIVO = (96, 93, 90, 86, 83, 80, 76, 73, 70, 66, 63, 60, 56, 53, 50, 46, 43, 40, 36, 33, 30, 26, 23, 20, 16, 13, 10, 6, 3)
+
+import re as _re
+
+# isentos de IR para pessoa física: LCI, LCA, LCD, LIG, CRI, CRA, CPR, debênture incentivada
+# (Lei 12.431/2011) e poupança. "LCI" só como palavra, para não casar com nomes que contêm as letras.
+_ISENTO = _re.compile(r"\b(LCI|LCA|LCD|LIG|CRI|CRA|CPR|POUPAN[CÇ]A|INCENTIVAD[AO]|DEB(\.|ENTURE)?\s*INC(ENT)?)\b", _re.I)
+
+
+def isento_de_ir(*textos: str) -> bool:
+    return any(_ISENTO.search(str(t or "")) for t in textos)
+
+
+def aliquota_ir_regressiva(dias_corridos: int) -> float:
+    """Tabela regressiva da renda fixa (Lei 11.033/2004, art. 1º) pelos dias corridos desde a aplicação."""
+    if dias_corridos <= 180:
+        return 0.225
+    if dias_corridos <= 360:
+        return 0.20
+    if dias_corridos <= 720:
+        return 0.175
+    return 0.15
+
+
+def imposto_no_resgate(ganho: float, dias_corridos: int, isento: bool = False) -> dict:
+    """IOF e IR que sairiam se resgatasse hoje. IOF primeiro (sobre o rendimento, até o 29º dia); IR sobre o rendimento
+    que sobra. Isentos de IR ainda pagam IOF antes de 30 dias (LCI e LCA têm carência de 90 dias, então não chega a ter)."""
+    ganho = max(0.0, float(ganho or 0.0))
+    d = max(0, int(dias_corridos or 0))
+    iof_pct = IOF_REGRESSIVO[d - 1] if 1 <= d <= 29 else (100 if d == 0 else 0)
+    iof = ganho * iof_pct / 100.0
+    aliq = 0.0 if isento else aliquota_ir_regressiva(d)
+    ir = (ganho - iof) * aliq
+    return {"iof_rs": round(iof, 2), "iof_pct": iof_pct, "ir_rs": round(ir, 2), "aliquota_ir_pct": round(aliq * 100, 1),
+            "isento_ir": bool(isento), "dias_corridos": d}

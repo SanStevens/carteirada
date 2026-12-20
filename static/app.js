@@ -487,7 +487,10 @@ function renderCarteira() {
       .map((it) => {
         const precoPub =
           it.classe === "renda_fixa"
-            ? `${it.indexador || "PRE"} ${it.taxa_estimada_aa ? `(~${fmtNum(it.taxa_estimada_aa)}% a.a.)` : ""}${it.renda_fixa_detalhe?.duration_modificada != null ? `<div class="muted">Dur: ${fmtNum(it.renda_fixa_detalhe.duration_modificada, 2)}a · ${esc(it.renda_fixa_detalhe.status)}</div>` : ""}`
+            ? `${it.indexador || "PRE"} ${it.taxa_estimada_aa ? `(~${fmtNum(it.taxa_estimada_aa)}% a.a.)` : ""}${it.renda_fixa_detalhe?.duration_modificada != null ? `<div class="muted">Dur: ${fmtNum(it.renda_fixa_detalhe.duration_modificada, 2)}a · ${esc(it.renda_fixa_detalhe.status)}</div>` : ""}${(() => {
+                const t = it.renda_fixa_detalhe?.imposto_resgate; if (!t) return "";
+                const dica = t.isento_ir ? "Isento de IR para pessoa física" : `IR ${t.aliquota_ir_pct != null ? fmtNum(t.aliquota_ir_pct, 1) + "%" : "pela idade de cada aporte"}${t.sem_data ? " (sem data de aplicação: estimado pela maior faixa)" : ""}${t.iof_rs ? ` + IOF ${fmtBRL(t.iof_rs)}` : ""}`;
+                return `<div class="muted" title="${esc(dica)}">Líquido se resgatar hoje: ${fmtBRL(t.valor_liquido)}${t.isento_ir ? " · isento" : ""}</div>`; })()}`
             : it.preco_publico != null
             ? `${fmtBRL(it.preco_publico)}<div class="muted">${esc(it.horario_publico || "")}</div>`
             : `<span class="muted">Aguardando</span>`;
