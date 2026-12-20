@@ -42,29 +42,109 @@ _OPCAO = re.compile(r"^[A-Z]{4}[A-X]\d{1,4}(W\d)?$")
 
 
 # ------------------------------------------------------------------ classificação do papel
+def _registro_b3(tk: str) -> tuple[str, str, str] | None:
+    """(codbdi, nome, especificação) do papel no histórico oficial de pregões da B3 (bolsa.db, desde 1986). Guarda
+    também os papéis que já saíram da bolsa (fundo incorporado, empresa que fechou o capital). None sem o banco."""
+    import os
+    import sqlite3
+    from bolsa_historica import caminho_banco
+    p = caminho_banco()
+    if not os.path.exists(p):
+        return None
+    try:
+        c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+        try:
+            r = c.execute("SELECT codbdi, nome, especificacao FROM ativo_b3 WHERE ticker=?", (tk,)).fetchone()
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return None
+    return (str(r[0] or ""), (r[1] or "").upper(), (r[2] or "").upper().strip()) if r else None
+
+
+_FUNDO_INFRA = re.compile(r"INCENTIVAD|\bINFRA", re.I)
+_FUNDO_AGRO = re.compile(r"FIAGRO|CADEIAS PRODUTIVAS", re.I)
+_FUNDO_INDICE = re.compile(r"FUNDO DE [IÍ]NDICE|\bETF\b|^(ISHARES?|IT NOW|TREND|INVESTO)", re.I)
+
+
+def _tipo_pela_b3(reg: tuple[str, str, str], nome_catalogo: str, classe_catalogo: str | None) -> str | None:
+    """Tipo do papel pelo código de distribuição (codbdi) da B3, que é como a própria bolsa separa o que negocia.
+    None = a B3 não decide sozinha (fica o catálogo). "fundo" = fundo listado de tipo que o app não sabe tributar."""
+    codbdi, nome_b3, espec = reg
+    nomes = f"{nome_b3} {nome_catalogo}"
+    if codbdi in ("02", "05", "06", "07", "08"):        # lote padrão (também em recuperação judicial/extrajudicial)
+        if espec.startswith("UNT"):
+            return "unit"
+        if espec.startswith("DR"):                       # BDR antigo, negociado no lote padrão
+            return "bdr"
+        return "acao" if re.match(r"(ON|PN)", espec) else None
+    if codbdi == "12":
+        return "fii"
+    if codbdi == "13":
+        return "fiagro"
+    if codbdi in ("34", "35", "36"):
+        return "bdr"
+    if codbdi == "22":                                   # bônus de subscrição: não é ação (Cosit 145/2021)
+        return "direito"
+    if codbdi == "14":                                   # fundos: ETF, FI-Infra, Fiagro, alguns FII e outros
+        if nome_b3.startswith("FII ") or ("IMOBILIARIO" in nome_catalogo.upper() and not _FUNDO_AGRO.search(nomes)):
+            return "fii"
+        if _FUNDO_AGRO.search(nomes):
+            return "fiagro"
+        if classe_catalogo in ("etf", "fi_infra"):
+            return None
+        if _FUNDO_INDICE.search(nomes):
+            return "etf"
+        if _FUNDO_INFRA.search(nomes) and not re.search(r"\bFIP\b|PARTICIPA", nomes):
+            return "fi_infra"
+        return "fundo"
+    return None
+
+
 def classificar(ticker: str) -> dict:
     """tipo: acao | unit | etf | etf_rf | bdr | direito | opcao | fii | fiagro | fi_infra | outro;
-    categoria: comum | fii | isento | retido_fonte (ver regras_ir)."""
-    tk = ticker.upper().strip()
+    categoria: comum | fii | isento | retido_fonte (ver regras_ir).
+
+    Fontes, nesta ordem: o catálogo do mercado (papéis listados hoje), conferido com o histórico de pregões da B3,
+    que também tem os papéis que já saíram da bolsa; a classe da carteira só entra quando nenhum dos dois conhece o
+    papel. O catálogo erra às vezes (já marcou ação como Fiagro e FI-Infra como FII): onde a B3 é clara, vale ela."""
+    import regras_ir
+    original = ticker.upper().strip()
+    tk = regras_ir.base_do_recibo(original) or original   # recibo de subscrição é o papel subscrito (XPML13 → XPML11)
     classe = subtipo = None
     nome = ""
+    carteira = None
     try:
         from db import conectar
         with conectar() as c:
             r = c.execute("SELECT classe, subtipo, COALESCE(nome_empresarial, '') || ' ' || COALESCE(nome_comercial, '') "
                           "FROM mercado_ativos WHERE ticker=?", (tk,)).fetchone()
             if not r:
-                r = c.execute("SELECT classe, '', COALESCE(nome, '') FROM ativos WHERE ticker=?", (tk,)).fetchone()
+                carteira = c.execute("SELECT classe, COALESCE(nome, '') FROM ativos WHERE ticker=?", (tk,)).fetchone()
         if r:
             classe, subtipo, nome = r[0], (r[1] or "").upper(), r[2] or ""
     except Exception:
         pass
-    import regras_ir
+    reg = _registro_b3(tk)
+    pela_b3 = _tipo_pela_b3(reg, nome, classe) if reg else None
+    if not nome and reg:
+        nome = reg[1]
+    if classe is None and carteira and not pela_b3:
+        # a carteira junta Fiagro e FI-Infra em "fii" e põe papel desconhecido em Ações: só ETF e FII servem de pista
+        if carteira[0] in ("etf", "fii"):
+            classe, nome = carteira[0], nome or carteira[1]
     misto = False
     if _OPCAO.match(tk):
         tipo = "opcao"
     elif regras_ir.eh_direito_de_subscricao(tk):
         tipo = "direito"
+    elif pela_b3 == "fundo":
+        tipo = "outro"
+    elif pela_b3 == "etf" or (pela_b3 is None and classe == "etf"):
+        rf = regras_ir.etf_de_renda_fixa(nome)
+        tipo, misto = ("etf_rf" if rf else "etf"), rf is None
+    elif pela_b3:
+        tipo = pela_b3
     elif classe == "acao_br":
         tipo = "unit" if subtipo == "UNIT" else "acao"
     elif classe == "etf":
@@ -79,7 +159,7 @@ def classificar(ticker: str) -> dict:
     else:
         tipo = "outro"
     rg = regras_ir.regra(tipo)
-    return {"ticker": tk, "tipo": tipo, "categoria": rg.categoria, "isencao_20k": rg.isencao_20k, "provento": rg.provento,
+    return {"ticker": original, "tipo": tipo, "categoria": rg.categoria, "isencao_20k": rg.isencao_20k, "provento": rg.provento,
             "custo_zero_sem_compra": rg.custo_zero_sem_compra, "etf_misto": misto}
 
 
@@ -503,8 +583,11 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
     if any(v["tipo"] == "unit" for v in r["vendas"]):
         avisos.append("Units foram tratadas sem a isenção de R$ 20 mil (posição conservadora): a Receita não deixa claro e há contadores que consideram isenta.")
     if any(v["tipo"] == "outro" for v in r["vendas"]):
-        avisos.append("Há papéis sem classificação conhecida, tratados como operação comum (15%): " +
-                      ", ".join(sorted({v['ticker'] for v in r['vendas'] if v['tipo'] == 'outro'})) + ".")
+        avisos.append("O app não conseguiu identificar o tipo destes papéis: " +
+                      ", ".join(sorted({v['ticker'] for v in r['vendas'] if v['tipo'] == 'outro'})) +
+                      ". A venda foi calculada como operação comum (15%), mas o imposto muda com o tipo: FII e Fiagro pagam 20%, "
+                      "FI-Infra é isento e ETF de renda fixa tem o IR retido na fonte. Confira o tipo de cada um no informe da "
+                      "corretora antes de declarar.")
     return {
         "ok": True, "ano": ano, "anos": anos, "meses": saida,
         "resumo": {"darf_total": round(total_darf, 2), "darfs": sum(1 for m in saida if m["darf"]),

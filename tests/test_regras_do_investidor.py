@@ -357,6 +357,50 @@ class TestEtfMisto(Investidor):
         self.assertTrue(any("mistura renda fixa e ações (FDIV11)" in a for a in imposto.declaracao(2025)["avisos"]))
 
 
+class TestTipoPeloHistoricoDaB3(Investidor):
+    def b3(self, tk, codbdi, nome, espec="CI"):
+        with bh.conectar() as c:
+            c.execute("INSERT INTO ativo_b3 (ticker, nome, especificacao, codbdi, isin, primeiro_pregao, ultimo_pregao) "
+                      "VALUES (?, ?, ?, ?, '', 20190101, 20250101)", (tk, nome, espec, codbdi))
+
+    def catalogo(self, tk, classe, nome):
+        with db.conectar() as c:
+            c.execute("INSERT OR REPLACE INTO mercado_ativos (ticker, classe, subtipo, nome_empresarial, primeira_coleta_em, atualizado_em) "
+                      "VALUES (?, ?, '', ?, ?, ?)", (tk, classe, nome, db.agora_iso(), db.agora_iso()))
+
+    def test_fii_que_saiu_da_bolsa_paga_20(self):
+        self.b3("HGPO11", "12", "FII HGPO PAX")
+        self.assertEqual(imposto.classificar("HGPO11")["categoria"], "fii")
+        self.importar("02/01/2024;Compra;Mercado à Vista;-;C;HGPO11;100;100,00;10000,00\n"
+                      "02/06/2025;Venda;Mercado à Vista;-;C;HGPO11;100;110,00;11000,00\n")
+        m = self.mes(2025, 6)
+        self.assertEqual((m["categorias"]["fii"]["base"], m["categorias"]["comum"]["base"]), (1000.0, 0.0))
+        self.assertFalse(any("não conseguiu identificar" in a for a in imposto.apurar(2025)["avisos"]))
+
+    def test_b3_corrige_o_catalogo(self):
+        self.b3("TTEN3", "02", "3TENTOS", "ON      NM")
+        self.catalogo("TTEN3", "fiagro", "Tres Tentos Agroindustrial SA")
+        self.b3("ISEN11", "14", "ISENTO MAR29")
+        self.catalogo("ISEN11", "fii", "Itau Isento Marco 29 Fundo de Investimento em Cotas de Fundos Incentivados de Investimento")
+        self.b3("CPHG11", "12", "FII CPHG")
+        self.catalogo("CPHG11", "etf", "FII CPHG CI")
+        self.b3("FNAM11", "14", "FINAM", "CI *")
+        self.catalogo("FNAM11", "fii", "Fundo de Investimento da Amazonia Cotas")
+        t = {tk: imposto.classificar(tk)["tipo"] for tk in ("TTEN3", "ISEN11", "CPHG11", "FNAM11")}
+        self.assertEqual(t, {"TTEN3": "acao", "ISEN11": "fi_infra", "CPHG11": "fii", "FNAM11": "outro"})
+
+    def test_papel_desconhecido_na_carteira_nao_vira_acao(self):
+        with db.conectar() as c:   # o importador põe em Ações o papel que não acha no catálogo
+            c.execute("INSERT INTO ativos (ticker, nome, classe, setor, quantidade, preco_medio, exemplo, criado_em) "
+                      "VALUES ('XYZW11', 'XYZW11', 'acao_br', 'Geral', 10, 10, 0, ?)", (db.agora_iso(),))
+        c = imposto.classificar("XYZW11")
+        self.assertEqual((c["tipo"], c["isencao_20k"]), ("outro", False))
+
+    def test_sem_historico_da_b3_segue_o_catalogo(self):
+        self.classe("MXRF11", "fii")
+        self.assertEqual(imposto.classificar("MXRF11")["tipo"], "fii")
+
+
 class TestProventosDoExtrato(Investidor):
     def setUp(self):
         super().setUp()
