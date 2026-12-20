@@ -110,6 +110,11 @@ def conectar(caminho: str | None = None) -> sqlite3.Connection:
             fonte TEXT NOT NULL, chave TEXT NOT NULL UNIQUE, coletado_em TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_evento_ticker ON evento(ticker, data_ex);
+        CREATE TABLE IF NOT EXISTS aprovacao_b3 (
+            isin TEXT NOT NULL, tipo TEXT NOT NULL, data_com INTEGER NOT NULL, data_pagamento INTEGER,
+            aprovado_em INTEGER NOT NULL, valor REAL, coletado_em TEXT,
+            PRIMARY KEY (isin, tipo, data_com, aprovado_em)
+        );
         CREATE TABLE IF NOT EXISTS cobertura_evento (
             ticker TEXT NOT NULL, fonte TEXT NOT NULL, status TEXT NOT NULL,
             eventos INTEGER DEFAULT 0, erro TEXT DEFAULT '', atualizado_em TEXT,
@@ -331,6 +336,7 @@ ETAPAS = [
     ("sucessoes", "Empresas que trocaram de ticker (ITAU4 → ITUB4)"),
     ("proventos", "Proventos de ações e FIIs"),
     ("desdobramentos", "Desdobramentos e proventos de reserva (Yahoo)"),
+    ("aprovacoes", "Data de aprovação dos dividendos da carteira (B3)"),
     ("verificacao", "Conferência preço × evento"),
     ("identidade", "Tickers antigos ligados (PET4 → PETR4)"),
     ("marcas", "Datas ex desde 1986 (anos seguidos pagando)"),
@@ -789,7 +795,7 @@ class SincronizadorBolsa:
             (HTTP 429 ou 403), só um operário continua, no ritmo antigo, e o que falhou volta na próxima tentativa."""
             conn = conectar()
             try:
-                fila = be.fila_de_coleta(conn, fonte)
+                fila = be.fila_de_aprovacoes(conn) if fonte == "b3_aprovacao" else be.fila_de_coleta(conn, fonte)
                 total = len(fila)
                 self._etapa(etapa, forcar=True, status="executando" if total else "ok", feito=0, total=total)
                 trava, calma = threading.Lock(), threading.Event()
@@ -836,8 +842,9 @@ class SincronizadorBolsa:
 
         t1 = threading.Thread(target=trabalhar, args=("fundamentus", "proventos", lambda c, tk, fii: be.coletar_fundamentus(c, tk, fii), be.PAUSA_FUNDAMENTUS_S))
         t2 = threading.Thread(target=trabalhar, args=("yahoo", "desdobramentos", lambda c, tk, fii: be.coletar_yahoo(c, tk, fii), be.PAUSA_YAHOO_S))
-        t1.start(); t2.start()
-        t1.join(); t2.join()
+        t3 = threading.Thread(target=trabalhar, args=("b3_aprovacao", "aprovacoes", lambda c, tk, fii: be.coletar_aprovacoes_b3(c, tk), be.PAUSA_B3_S))
+        t1.start(); t2.start(); t3.start()
+        t1.join(); t2.join(); t3.join()
 
     def _rodar_verificacao(self) -> None:
         if self._deve_parar():

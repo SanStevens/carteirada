@@ -96,7 +96,7 @@
 
   function opsHtml(m) {
     return `<table class="ir-tab ir-mini"><thead><tr><th>Data</th><th>Papel</th><th>Tipo</th><th class="num">Qtd</th><th class="num">Venda</th><th class="num">Custo médio</th><th class="num">Resultado</th></tr></thead>
-      <tbody>${m.operacoes.map((o) => `<tr><td>${dataBR(o.data)}</td><td>${e(o.ticker)}</td><td>${o.day_trade ? "day trade" : e(o.tipo)}${o.isencao_20k && !o.day_trade ? " · isenção 20 mil" : ""}</td>
+      <tbody>${m.operacoes.map((o) => `<tr><td>${dataBR(o.data)}</td><td>${e(o.ticker)}</td><td>${o.day_trade ? "day trade" : o.abertura_lancador ? "opção · lançamento" : o.vencida ? "opção · venceu sem exercício" : o.evento_opcao ? "opção · recompra" : e(o.tipo)}${o.isencao_20k && !o.day_trade ? " · isenção 20 mil" : ""}</td>
         <td class="num">${n(o.quantidade, o.quantidade % 1 ? 4 : 0)}</td><td class="num">${brl(o.valor_venda)}</td><td class="num">${o.sem_custo ? '<span class="neg">falta a compra</span>' : o.sem_preco ? '<span class="neg">falta o preço</span>' : brl(o.custo)}</td><td class="num ${cls(o.resultado)}">${o.sem_custo || o.sem_preco ? '<span class="muted">fora do cálculo</span>' : brl(o.resultado)}</td></tr>`).join("")}</tbody></table>`;
   }
 

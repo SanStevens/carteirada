@@ -34,6 +34,9 @@ from db import agora_iso, conectar
 from regras_ir import TICKER_B3
 
 TICKER_RE = re.compile(rf"^{TICKER_B3}[A-Z]?$")
+# opção sobre ação: raiz do papel, letra da série (A a L compra, M a X venda, pelo mês) e número; W1..W5 nas semanais.
+# O "E" no fim é como a B3 escreve a opção na linha de exercício.
+OPCAO_RE = re.compile(r"^(?=[A-Z0-9]{0,3}[A-Z])([A-Z0-9]{4})([A-X])(\d{1,4})(W\d)?E?$")
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
@@ -188,6 +191,7 @@ def interpretar(linhas: list[list]) -> dict:
     i0, cols, formato = _cabecalho(linhas)
     get = lambda ln, *nomes: next((ln[cols[n]] for n in nomes if n in cols and cols[n] < len(ln)), "")  # noqa: E731
     movs, ignoradas, eventos = [], {}, []
+    opcoes: list[dict] = []
     leiloes: list[dict] = []
     conversoes: list[dict] = []
     proventos: list[dict] = []
@@ -204,6 +208,27 @@ def interpretar(linhas: list[list]) -> dict:
             dia = _data(get(ln, "data do negocio", "data"))
             tipo = _norm(get(ln, "tipo de movimentacao", "tipo"))
             q, px = _num(get(ln, "quantidade")), _num(get(ln, "preco", "preco unitario"))
+            mercado = _norm(get(ln, "mercado"))
+            cod = str(get(ln, "codigo de negociacao") or "").strip().upper()
+            mo = OPCAO_RE.match(cod)
+            if ("opcao" in mercado or "exercicio" in mercado) and (mo or tk) and dia and q and tipo.startswith(("compra", "venda")):
+                lado = "compra" if tipo.startswith("compra") else "venda"
+                inst = _corretora(get(ln, "instituicao"))
+                if "exercicio" in mercado:
+                    # exercício: a ação muda de mão pelo preço de exercício; o prêmio da opção entra no custo ou na venda
+                    papel = tk if (tk and not mo) else _subjacente(mo.group(1))
+                    if not papel:
+                        ignorar(f"exercício de opção sem o papel: {cod[:20]}")
+                        continue
+                    serie = cod[:-1] if mo and cod.endswith("E") and not cod[-2:-1].isalpha() else cod
+                    movs.append({"ticker": papel, "data": dia, "tipo": lado, "quantidade": q, "preco": px or 0.0,
+                                 "origem": f"B3 negociação (exercício de opção {serie if mo else ''})".replace(" )", ")"),
+                                 "instituicao": inst, "opcao": serie if mo else f"*{papel[:4]}"})
+                else:
+                    opcoes.append({"ticker": cod, "data": dia, "tipo": lado, "quantidade": q, "preco": px or 0.0,
+                                   "vencimento": _data(get(ln, "prazo vencimento")) or "", "instituicao": inst,
+                                   "origem": "B3 negociação (opção)"})
+                continue
             if not tk:
                 ignorar(f"não é ação/FII/ETF: {str(get(ln, 'codigo de negociacao'))[:30]}")
                 continue
@@ -297,7 +322,34 @@ def interpretar(linhas: list[list]) -> dict:
             for c in do_dia:
                 ignorar("conversão sem as duas pontas no mesmo dia" if not (sai and entra) else "atualização do recibo para o papel (já contado na subscrição)")
     sobrando = _precificar_fracoes(movs, leiloes)
-    return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas, "leiloes": sobrando, "proventos": proventos}
+    return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas, "leiloes": sobrando, "proventos": proventos,
+            "opcoes": opcoes}
+
+
+def _subjacente(raiz: str) -> str | None:
+    """Papel de uma opção pela raiz do código (PETR → PETR4): entre os papéis da raiz no histórico da B3, o mais
+    negociado no último ano, que é onde as opções são lançadas. Sem o histórico, o catálogo (PN, depois ON, depois unit)."""
+    raiz = (raiz or "").upper()
+    try:
+        import bolsa_historica as bh
+        c = bh.conectar()
+        try:
+            r = c.execute("SELECT a.ticker FROM ativo_b3 a LEFT JOIN pregao p ON p.ticker = a.ticker AND p.data >= "
+                          "(SELECT COALESCE(MAX(data), 0) - 10000 FROM pregao) WHERE a.ticker GLOB ? AND a.codbdi IN ('02', '14') "
+                          "AND length(a.ticker) <= 6 GROUP BY a.ticker ORDER BY COALESCE(SUM(p.volume), 0) DESC, a.ultimo_pregao DESC LIMIT 1",
+                          (raiz + "[0-9]*",)).fetchone()
+        finally:
+            c.close()
+        if r:
+            return r[0]
+    except Exception:
+        pass
+    try:
+        with conectar() as c:
+            tks = {row[0] for row in c.execute("SELECT ticker FROM mercado_ativos WHERE ticker GLOB ?", (raiz + "[0-9]*",))}
+    except Exception:
+        tks = set()
+    return next((raiz + f for f in ("4", "3", "11", "5", "6") if raiz + f in tks), None)
 
 
 def _corretora(v) -> str:
@@ -369,6 +421,29 @@ def _resolver_eventos(movs: list[dict], eventos: list[dict], existentes: dict[st
         novos.append({"ticker": tk, "data": dia, "tipo": tipo, "quantidade": round(fator, 6), "preco": 0.0,
                       "origem": f"B3 movimentação ({antes:g} → {depois:g} ações)"})
     return novos, problemas
+
+
+def _gravar_opcoes(conn, opcoes: list[dict], agora: str) -> int:
+    """Negócios com opções na tabela própria. O mesmo arquivo de novo não duplica: cada negócio igual (dia, código, lado,
+    quantidade, preço e corretora) só entra o tanto de vezes que falta (dois negócios iguais no mesmo dia continuam dois)."""
+    from db import SQL_OPCOES_NEGOCIOS
+    conn.execute(SQL_OPCOES_NEGOCIOS)
+    chave = lambda tk, d, t, q, px, inst: (tk, d, t, round(float(q), 6), round(float(px), 6), inst or "")  # noqa: E731
+    ja: dict[tuple, int] = {}
+    for row in conn.execute("SELECT ticker, data, tipo, quantidade, preco_unitario, instituicao FROM opcoes_negocios"):
+        k = chave(*row)
+        ja[k] = ja.get(k, 0) + 1
+    novos = []
+    for o in opcoes:
+        k = chave(o["ticker"], o["data"], o["tipo"], o["quantidade"], o["preco"], o["instituicao"])
+        if ja.get(k, 0) > 0:
+            ja[k] -= 1
+            continue
+        novos.append(o)
+    conn.executemany("INSERT INTO opcoes_negocios (ticker, data, tipo, quantidade, preco_unitario, vencimento, instituicao, observacao, criado_em) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [(o["ticker"], o["data"], o["tipo"], o["quantidade"], o["preco"], o["vencimento"],
+                                                            o["instituicao"] or "", o["origem"], agora) for o in novos])
+    return len(novos)
 
 
 def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
@@ -470,10 +545,17 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
                 precos_corrigidos += 1
         agora = agora_iso()
         conn.executemany(
-            """INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, criado_em, instituicao)
-               VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?)""",
+            """INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, criado_em, instituicao, opcao)
+               VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?, ?, ?)""",
             [(m["ticker"], m["data"], m["tipo"], m["quantidade"], m["preco"], round(m["quantidade"] * m["preco"], 4),
-              m["origem"], agora, m.get("instituicao") or "") for m in gravar])
+              m["origem"], agora, m.get("instituicao") or "", m.get("opcao") or "") for m in gravar])
+        # exercício que já estava no livro (pelo extrato de Movimentação, sem o código da opção): ganha o vínculo
+        for m in r["movs"]:
+            if m.get("opcao") and m not in gravar:
+                conn.execute("UPDATE movimentacoes SET opcao = ? WHERE id = (SELECT id FROM movimentacoes WHERE ticker = ? AND data = ? "
+                             "AND tipo = ? AND COALESCE(opcao, '') = '' ORDER BY ABS(quantidade - ?) LIMIT 1)",
+                             (m["opcao"], m["ticker"], m["data"], m["tipo"], m["quantidade"]))
+        opcoes_gravadas = _gravar_opcoes(conn, r.get("opcoes") or [], agora)
     # a posição digitada à mão era o lugar do extrato que faltava: o que o extrato agora explica sai; o resto (compras
     # anteriores ao período baixado) volta com a data que a pessoa informou
     refeitas = []
@@ -519,7 +601,8 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
     except Exception:
         pass
     return {
-        "ok": True, "formato": r["formato"], "importadas": len(gravar), "repetidas": repetidas, "precos_corrigidos": precos_corrigidos,
+        "ok": True, "formato": r["formato"], "importadas": len(gravar) + opcoes_gravadas, "repetidas": repetidas, "precos_corrigidos": precos_corrigidos,
+        "opcoes_importadas": opcoes_gravadas,
         "proventos_do_extrato": proventos_gravados,
         "posicao_digitada_substituida": sorted(tapa_buraco), "posicao_digitada_mantida": refeitas,
         "ignoradas": [{"motivo": k, "linhas": v} for k, v in sorted(r["ignoradas"].items(), key=lambda x: -x[1])],
@@ -549,7 +632,7 @@ def montar_carteira_do_livro(db_path: str | None = None) -> dict:
     if not movs:
         return {"ok": False, "erro": "Nenhum extrato importado ainda."}
     pos = imposto.posicao_em(imposto.processar(movs)["posicoes"], date.today().isoformat())
-    abertas = {tk: p for tk, p in pos.items() if p.get("qtd", 0) > 1e-9}
+    abertas = {tk: p for tk, p in pos.items() if p.get("qtd", 0) > 1e-9 and not OPCAO_RE.match(tk)}   # opção não é posição da carteira
     agora = agora_iso()
     with conectar(db_path) as conn:
         removidos = conn.execute("DELETE FROM ativos WHERE exemplo = 1").rowcount

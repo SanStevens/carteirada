@@ -434,8 +434,86 @@ class TestJcpNaViradaDoAno(Investidor):
         provs = {p["pagamento"]: p["irrf"] for p in imposto.declaracao(2026)["proventos"]}
         self.assertEqual(provs, {"2026-03-10": 0.0, "2026-04-20": 10000.0})
 
+    def test_data_de_aprovacao_da_b3_manda(self):
+        import bolsa_eventos as be
+        bruto = ('"[{\\"cashDividends\\":[{\\"label\\":\\"DIVIDENDO\\",\\"approvedOn\\":\\"09/12/2025\\",\\"lastDatePrior\\":\\"10/03/2026\\",'
+                 '\\"paymentDate\\":\\"20/04/2026\\",\\"rate\\":\\"1,00\\",\\"isinCode\\":\\"BRPETRACNPR6\\"}]}]"').encode()
+        regs = be.interpretar_aprovacoes_b3(bruto)
+        self.assertEqual([(r["isin"], r["tipo"], r["data_com"], r["aprovado_em"]) for r in regs], [("BRPETRACNPR6", "dividendo", 20260310, 20251209)])
+        with bh.conectar() as c:
+            c.execute("INSERT INTO ativo_b3 (ticker, nome, especificacao, codbdi, isin, primeiro_pregao, ultimo_pregao) "
+                      "VALUES ('PETR4', 'PETROBRAS', 'PN', '02', 'BRPETRACNPR6', 20000101, 20261218)")
+            c.execute("INSERT INTO aprovacao_b3 (isin, tipo, data_com, data_pagamento, aprovado_em, valor) VALUES ('BRPETRACNPR6', 'dividendo', 20260310, 20260420, 20251209, 1.0)")
+        ba._APROVACOES.clear()
+        self.classe("PETR4", "acao_br")
+        self.importar("02/01/2025;Compra;Mercado à Vista;-;C;PETR4;100000;30,00;3000000,00\n")
+        self.evento("PETR4", "dividendo", 20260311, valor=1.00, data_com=20260310, pagamento=20260420)   # data com 2026, aprovado em 2025
+        self.assertEqual([p["irrf"] for p in imposto.declaracao(2026)["proventos"]], [0.0])
+
     def test_data_com_estimada_e_o_pregao_anterior(self):
         self.assertEqual([imposto._dia_util_anterior(d) for d in (20250303, 20260102)], [20250228, 20251230])
+
+
+class TestOpcoes(Investidor):
+    """Opções pela regra da Receita: prêmio é resultado quando a posição fecha (venda, recompra ou vencimento); no
+    exercício, ele entra no custo ou no valor de venda da ação."""
+    def setUp(self):
+        super().setUp()
+        self.classe("PETR4", "acao_br")
+        self.importar("02/01/2025;Compra;Mercado à Vista;-;XP;PETR4;100;30,00;3000,00\n")
+
+    def cats(self, ano, m):
+        return self.mes(ano, m)["categorias"]
+
+    def test_venda_coberta_que_vira_po(self):
+        r = self.importar("01/12/2025;Venda;Opção de Compra;16/01/2026;XP;PETRA350;100;1,00;100,00\n")
+        self.assertEqual(r["opcoes_importadas"], 1)
+        self.assertEqual(self.importar("01/12/2025;Venda;Opção de Compra;16/01/2026;XP;PETRA350;100;1,00;100,00\n")["opcoes_importadas"], 0)
+        self.assertEqual(self.cats(2025, 12)["comum"]["resultado"], 0.0)       # lançou: resultado só no fechamento
+        self.assertEqual(self.cats(2026, 1)["comum"]["resultado"], 100.0)      # virou pó em 16/01: o prêmio é lucro
+        self.assertEqual(self.mes(2025, 12)["vendas_total"], 100.0)            # a venda da opção conta no mês em que foi feita
+
+    def test_venda_coberta_exercida_soma_o_premio_na_venda_da_acao(self):
+        self.importar("01/12/2025;Venda;Opção de Compra;16/01/2026;XP;PETRA350;100;1,00;100,00\n"
+                      "16/01/2026;Venda;Exercício de Opção de Compra;-;XP;PETRA350E;100;35,00;3500,00\n")
+        v = [x for x in self.vendas("PETR4")]
+        self.assertEqual([(x["valor_venda"], x["custo"], x["resultado"]) for x in v], [(3600.0, 3000.0, 600.0)])
+        m = self.mes(2026, 1)
+        self.assertEqual((m["ganho_isento_acoes"], m["categorias"]["comum"]["resultado"]), (600.0, 0.0))   # ação abaixo de R$ 20 mil
+
+    def test_compra_e_venda_de_opcao(self):
+        self.importar("05/03/2025;Compra;Opção de Compra;17/10/2025;XP;PETRJ320;100;2,00;200,00\n"
+                      "20/05/2025;Venda;Opção de Compra;17/10/2025;XP;PETRJ320;100;3,00;300,00\n")
+        self.assertEqual(self.cats(2025, 5)["comum"]["resultado"], 100.0)
+
+    def test_lancador_recompra(self):
+        self.importar("05/03/2025;Venda;Opção de Venda;17/10/2025;XP;PETRV280;100;1,50;150,00\n"
+                      "20/05/2025;Compra;Opção de Venda;17/10/2025;XP;PETRV280;100;0,50;50,00\n")
+        self.assertEqual((self.cats(2025, 3)["comum"]["resultado"], self.cats(2025, 5)["comum"]["resultado"]), (0.0, 100.0))
+
+    def test_opcao_comprada_que_vence_vira_prejuizo(self):
+        self.importar("05/03/2025;Compra;Opção de Compra;21/03/2025;XP;PETRC400;100;0,80;80,00\n")
+        self.assertEqual(self.cats(2025, 3)["comum"]["resultado"], -80.0)
+
+    def test_titular_que_exerce_compra_com_o_premio_no_custo(self):
+        self.importar("05/03/2025;Compra;Opção de Compra;21/03/2025;XP;PETRC300;100;1,00;100,00\n"
+                      "21/03/2025;Compra;Exercício de Opção de Compra;-;XP;PETRC300E;100;30,00;3000,00\n")
+        pos = imposto.posicao_em(imposto.processar(imposto._movimentos_completos(), preco_do_dia=lambda t, d: None)["posicoes"], "2025-12-31")
+        self.assertEqual((pos["PETR4"]["qtd"], round(pos["PETR4"]["custo"], 2)), (200.0, 6100.0))   # 3.000 + 3.000 + 100 de prêmio
+        self.assertNotIn("PETRC300", pos)
+        self.assertEqual(self.cats(2025, 3)["comum"]["resultado"], 0.0)       # exercida: a opção não dá resultado
+
+    def test_exercicio_com_o_codigo_da_acao_acha_a_opcao(self):
+        self.importar("01/12/2025;Venda;Opção de Compra;16/01/2026;XP;PETRA350;100;1,00;100,00\n"
+                      "16/01/2026;Venda;Exercício de Opção de Compra;-;XP;PETR4;100;35,00;3500,00\n")
+        self.assertEqual([x["valor_venda"] for x in self.vendas("PETR4")], [3600.0])
+        self.assertEqual(self.cats(2026, 1)["comum"]["resultado"], 0.0)       # a opção saiu no exercício, não virou pó
+
+    def test_opcao_nao_vira_posicao_da_carteira(self):
+        self.importar("05/03/2025;Compra;Opção de Compra;17/10/2025;XP;PETRJ320;100;2,00;200,00\n")
+        extrato_b3.montar_carteira_do_livro()
+        with db.conectar() as c:
+            self.assertEqual({r[0] for r in c.execute("SELECT ticker FROM ativos")}, {"PETR4"})
 
 
 class TestProventosDoExtrato(Investidor):

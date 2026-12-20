@@ -24,6 +24,9 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML,
 URL_FUND_ACAO = "https://www.fundamentus.com.br/proventos.php?papel={tk}&tipo=2"
 URL_FUND_FII = "https://www.fundamentus.com.br/fii_proventos.php?papel={tk}&tipo=2"
 URL_YAHOO = "https://{host}/v8/finance/chart/{tk}.SA?period1=0&period2={p2}&interval=1mo&events=div%7Csplit"
+# página da empresa no site de listados da B3: proventos em dinheiro com a data em que cada um foi aprovado
+URL_B3_EMPRESA = "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/{p}"
+PAUSA_B3_S = 1.0
 
 PAUSA_FUNDAMENTUS_S = 0.8  # educado com o site: no máximo ~1 pedido por segundo
 PAUSA_YAHOO_S = 0.4
@@ -213,6 +216,68 @@ def marcar_cobertura(conn: sqlite3.Connection, ticker: str, fonte: str, status: 
             "INSERT OR REPLACE INTO cobertura_evento (ticker, fonte, status, eventos, erro, atualizado_em) VALUES (?,?,?,?,?,?)",
             (ticker, fonte, status, n, erro[:200], _agora()),
         )
+
+
+# ------------------------------------------------------------------ data de aprovação (B3)
+# a coleta é só de ações: nelas a B3 chama de RENDIMENTO parte dos dividendos (o Banco do Brasil paga assim)
+_TIPO_B3 = {"DIVIDENDO": "dividendo", "JRS CAP PROPRIO": "jcp", "RENDIMENTO": "dividendo"}
+
+
+def interpretar_aprovacoes_b3(bruto: bytes) -> list[dict]:
+    """Proventos em dinheiro da página da empresa na B3: ISIN, tipo, data com, pagamento e data de aprovação. É a data
+    de aprovação que decide a regra de transição dos dividendos (Lei 15.270/2025), e só a B3 publica ela."""
+    d = json.loads(bruto.decode("utf-8", errors="replace"))
+    if isinstance(d, str):          # a B3 devolve o JSON dentro de uma string
+        d = json.loads(d)
+    d = d[0] if isinstance(d, list) and d else d
+    out = []
+    for x in (d or {}).get("cashDividends") or []:
+        tipo = _TIPO_B3.get(str(x.get("label") or "").strip().upper())
+        aprov, dcom = _data_br(str(x.get("approvedOn") or "")), _data_br(str(x.get("lastDatePrior") or ""))
+        if not (tipo and aprov and dcom and x.get("isinCode")):
+            continue
+        out.append({"isin": str(x["isinCode"]).strip().upper(), "tipo": tipo, "data_com": dcom, "aprovado_em": aprov,
+                    "data_pagamento": _data_br(str(x.get("paymentDate") or "")), "valor": _num_br(str(x.get("rate") or ""))})
+    return out
+
+
+def coletar_aprovacoes_b3(conn: sqlite3.Connection, ticker: str, fii: bool = False) -> int:
+    """Uma consulta por empresa (raiz do código): grava as datas de aprovação de todos os papéis dela."""
+    import base64
+    raiz = ticker.strip().upper()[:4]
+    p = base64.b64encode(json.dumps({"issuingCompany": raiz, "language": "pt-br"}).encode()).decode()
+    try:
+        bruto = _get(URL_B3_EMPRESA.format(p=p), timeout=25, tentativas=3)
+        regs = interpretar_aprovacoes_b3(bruto) if bruto else []
+        with conn:
+            conn.executemany("INSERT OR REPLACE INTO aprovacao_b3 (isin, tipo, data_com, data_pagamento, aprovado_em, valor, coletado_em) "
+                             "VALUES (?,?,?,?,?,?,?)", [(r["isin"], r["tipo"], r["data_com"], r["data_pagamento"], r["aprovado_em"],
+                                                        r["valor"], _agora()) for r in regs])
+        marcar_cobertura(conn, ticker, "b3_aprovacao", "ok" if regs else "sem_dados", len(regs))
+        return len(regs)
+    except Exception as e:
+        marcar_cobertura(conn, ticker, "b3_aprovacao", "erro", 0, f"{e.__class__.__name__}: {e}")
+        return 0
+
+
+def fila_de_aprovacoes(conn: sqlite3.Connection, hoje: date | None = None) -> list[tuple[str, bool]]:
+    """Só as ações da carteira (a regra é para dividendo de empresa), uma por empresa, a cada 7 dias."""
+    hoje = hoje or date.today()
+    cob = {r[0]: r[1] for r in conn.execute("SELECT ticker, atualizado_em FROM cobertura_evento WHERE fonte = 'b3_aprovacao' AND status != 'erro'")}
+    fila, raizes = [], set()
+    for tk in tickers_da_carteira():
+        bdi = conn.execute("SELECT codbdi FROM ativo_b3 WHERE ticker = ?", (tk,)).fetchone()
+        if not bdi or bdi[0] not in CODBDI_ACAO or tk[:4] in raizes:
+            continue
+        raizes.add(tk[:4])
+        quando = cob.get(tk)
+        try:
+            vencido = not quando or datetime.fromisoformat(quando).date() <= hoje - timedelta(days=VALIDADE_DIAS)
+        except ValueError:
+            vencido = True
+        if vencido:
+            fila.append((tk, False))
+    return fila
 
 
 # ------------------------------------------------------------------ coleta por ativo

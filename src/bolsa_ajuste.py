@@ -712,11 +712,43 @@ LIMITE_DIVIDENDO_MES = 50000.0  # Lei 15.270/2025: acima disso no mês, a mesma 
 IR_DIVIDENDO_ACIMA = 0.10
 
 
-def aprovado_ate_2025(credito) -> bool:
-    """Transição da Lei 15.270/2025: dividendo de lucro até 2025 com distribuição aprovada até 31/12/2025 não tem os 10%,
-    mesmo pago de 2026 a 2028. A aprovação vem antes da data com: data com até 31/12/2025 é aprovação em 2025. Com data
-    com em 2026 a aprovação pode ter sido em 2025 também, mas sem como saber o app conta a retenção (o informe confirma)."""
+_APROVACOES: dict[str, tuple[float, list[tuple[int, int]]]] = {}
+
+
+def _aprovacoes_do_papel(ticker: str) -> list[tuple[int, int]]:
+    """(data com, aprovado em) dos dividendos do papel, pela página da empresa na B3 (tabela aprovacao_b3)."""
+    tk = (ticker or "").strip().upper()
+    agora = time.monotonic()
+    p = bh.caminho_banco()
+    chave = f"{p}|{tk}"
+    if chave in _APROVACOES and agora - _APROVACOES[chave][0] < 60:
+        return _APROVACOES[chave][1]
+    lst: list[tuple[int, int]] = []
+    try:
+        if os.path.exists(p):
+            c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+            try:
+                lst = [(int(r[0]), int(r[1])) for r in c.execute(
+                    "SELECT a.data_com, a.aprovado_em FROM aprovacao_b3 a JOIN ativo_b3 t ON t.isin = a.isin "
+                    "WHERE t.ticker = ? AND a.tipo = 'dividendo'", (tk,))]
+            finally:
+                c.close()
+    except sqlite3.Error:
+        lst = []
+    _APROVACOES[chave] = (agora, lst)
+    return lst
+
+
+def aprovado_ate_2025(credito, ticker: str | None = None) -> bool:
+    """Transição da Lei 15.270/2025 (art. 6º-A, § 3º, da Lei 9.250/1995): dividendo de lucro até 2025 com distribuição
+    aprovada até 31/12/2025, pago nos termos da aprovação, não tem os 10%. Vale a data de aprovação que a B3 publica (o
+    Itaú aprovou em dezembro de 2025 proventos com data com em 2026 inteiro). Sem ela, a data com: a aprovação vem antes
+    dela, então data com até 31/12/2025 é aprovação em 2025; com data com em 2026 o app conta a retenção."""
     d = _data_int(credito)
+    if ticker and d:
+        perto = [ap for dc, ap in _aprovacoes_do_papel(ticker) if abs((_dt(dc) - _dt(d)).days) <= 3]
+        if perto:
+            return max(perto) < 20260101   # dois dividendos na mesma data com, um aprovado em 2026: conta a retenção
     return bool(d) and d < 20260101
 
 
@@ -740,7 +772,7 @@ def dividendos_acima_do_limite(pagamentos) -> set:
     total: dict[tuple, float] = {}
     for tk, tipo, pag, bruto, fii, *resto in pagamentos:
         p = _iso_pag(pag)
-        if tipo != "dividendo" or fii or p < "2026-01-01" or not bruto or (resto and aprovado_ate_2025(resto[0])):
+        if tipo != "dividendo" or fii or p < "2026-01-01" or not bruto or (resto and aprovado_ate_2025(resto[0], tk)):
             continue
         k = (empresa_do_papel(tk), p[:7])
         total[k] = total.get(k, 0.0) + float(bruto)
@@ -763,7 +795,7 @@ def nao_e_empresa(ticker: str) -> bool:
 
 
 def ir_dividendo(ticker: str, pagamento, acima: set, credito=None) -> float:
-    if aprovado_ate_2025(credito):
+    if aprovado_ate_2025(credito, ticker):
         return 0.0
     return IR_DIVIDENDO_ACIMA if (empresa_do_papel(ticker), _iso_pag(pagamento)[:7]) in acima else 0.0
 
