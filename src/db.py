@@ -41,8 +41,11 @@ def conectar(db_path: str | None = None):
         conn.execute("PRAGMA journal_mode=WAL")
         _WAL_FEITO.add(target)
         # colunas que o imposto lê: banco antigo aberto por um caminho que não passou pelo init_db não pode quebrar a conta
-        if _colunas_existentes(conn, "movimentacoes") and "instituicao" not in _colunas_existentes(conn, "movimentacoes"):
-            conn.execute("ALTER TABLE movimentacoes ADD COLUMN instituicao TEXT DEFAULT ''")
+        cols = _colunas_existentes(conn, "movimentacoes")
+        if cols:
+            for col, defin in (("instituicao", "TEXT DEFAULT ''"), ("custos", "REAL DEFAULT 0")):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE movimentacoes ADD COLUMN {col} {defin}")
             conn.commit()
     conn.execute("PRAGMA foreign_keys=ON")
     try:
@@ -845,6 +848,12 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
         _migrar_v2(conn)
         # corretora de cada negócio: day trade só se casa dentro da mesma corretora (Lei 9.959/2000, art. 8º)
         _garantir_coluna(conn, "movimentacoes", "instituicao", "TEXT DEFAULT ''")
+        _garantir_coluna(conn, "movimentacoes", "custos", "REAL DEFAULT 0")   # custos da nota: corretagem, emolumentos, liquidação
+        # proventos como caíram na conta, pelo extrato de Movimentação da B3: a referência da declaração
+        conn.execute("""CREATE TABLE IF NOT EXISTS proventos_extrato (
+                            ticker TEXT NOT NULL, data TEXT NOT NULL, tipo TEXT NOT NULL, quantidade REAL DEFAULT 0,
+                            valor_unitario REAL DEFAULT 0, valor REAL NOT NULL, instituicao TEXT DEFAULT '', importado_em TEXT NOT NULL,
+                            PRIMARY KEY (ticker, data, tipo, instituicao, quantidade, valor))""")
         # custo por ação que a empresa atribui às ações bonificadas (vem no aviso aos acionistas; a pessoa informa)
         conn.execute("""CREATE TABLE IF NOT EXISTS custo_bonificacao (
                             ticker TEXT NOT NULL, data TEXT NOT NULL, custo_por_acao REAL NOT NULL,

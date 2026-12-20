@@ -682,14 +682,30 @@ IR_JCP = 0.15  # imposto retido na fonte sobre JCP (pessoa física) pago até 20
 IR_JCP_2026 = 0.175  # JCP pago de 01/01/2026 em diante (Lei Complementar 224/2025)
 
 
-def ir_jcp(pagamento) -> float:
-    """Retenção do JCP pela data em que ele é pago: 15% até 2025, 17,5% de 2026 em diante. A mesma regra da aba
-    Proventos e do Imposto, para o card da carteira, a renda e a bola de neve não mostrarem outro valor."""
+def _data_int(v) -> int:
     try:
-        d = int(str(pagamento or "").replace("-", "")[:8])
+        return int(str(v or "").replace("-", "")[:8])
     except ValueError:
-        d = 0
+        return 0
+
+
+def ir_jcp(pagamento, credito=None) -> float:
+    """Retenção do JCP na data em que ele é pago ou creditado, o que vier primeiro: 15% até 2025, 17,5% de 2026 em
+    diante (LC 224/2025). JCP creditado em dezembro de 2025 e pago em 2026 retém 15%. A mesma regra em todas as telas."""
+    datas = [d for d in (_data_int(pagamento), _data_int(credito)) if d]
+    d = min(datas) if datas else 0
     return IR_JCP_2026 if d >= 20260101 else IR_JCP
+
+
+def bruto_do_credito(valor: float, quantidade: float, valor_unitario: float, tipo: str, data, credito=None) -> float:
+    """Valor bruto de um provento a partir do crédito do extrato da B3, que traz o que caiu na conta: no JCP (e no
+    dividendo acima de R$ 50 mil no mês) já sem o IR. Quantidade × valor por papel dá o bruto quando vem preenchido."""
+    cheio = quantidade * valor_unitario if quantidade and valor_unitario else 0.0
+    if cheio and valor < cheio * 0.97:
+        return cheio                       # valor por papel bruto, crédito líquido
+    if tipo == "jcp":                      # o JCP cai sempre líquido: valor por papel igual ao crédito é líquido também
+        return valor / (1 - ir_jcp(data, credito))
+    return valor
 
 
 LIMITE_DIVIDENDO_MES = 50000.0  # Lei 15.270/2025: acima disso no mês, a mesma empresa retém 10% sobre o total pago
@@ -741,11 +757,11 @@ def ir_dividendo(ticker: str, pagamento, acima: set) -> float:
     return IR_DIVIDENDO_ACIMA if (empresa_do_papel(ticker), _iso_pag(pagamento)[:7]) in acima else 0.0
 
 
-def ir_provento(ticker: str, tipo: str, pagamento, acima: set, fii: bool = False) -> float:
-    """Alíquota retida na fonte de um provento de pessoa física residente: JCP pela data do pagamento, dividendo de
-    empresa acima de R$ 50 mil no mês (2026 em diante) a 10%, o resto isento."""
+def ir_provento(ticker: str, tipo: str, pagamento, acima: set, fii: bool = False, credito=None) -> float:
+    """Alíquota retida na fonte de um provento de pessoa física residente: JCP pela data do pagamento ou do crédito (data
+    com), a que vier primeiro; dividendo de empresa acima de R$ 50 mil no mês (2026 em diante) a 10%; o resto isento."""
     if tipo == "jcp":
-        return ir_jcp(pagamento)
+        return ir_jcp(pagamento, credito)
     if tipo == "dividendo" and not fii:
         return ir_dividendo(ticker, pagamento, acima)
     return 0.0
@@ -905,7 +921,7 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
                                                for e in por_ex[d])
             for e in por_ex[d]:
                 bruto = qtd * float(e["valor"])
-                liquido = bruto * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima))
+                liquido = bruto * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima, credito=e.get("data_com")))
                 recebido += liquido
                 if e["tipo"] in TIPOS_RENDA:
                     a["renda"] += liquido
@@ -939,7 +955,7 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
     evs_12m = [e for e in cash_evs if e["data_ex"] > um_ano and e["tipo"] in TIPOS_RENDA]
     acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"],
                                         qtd * float(e["valor"]) / fat_depois(e["data_ex"]), nao_e_empresa(ticker)) for e in evs_12m)
-    renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima))
+    renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima, credito=e.get("data_com")))
                     for e in evs_12m)
     nao_reinvestido = 0.0 if reinvestir else recebido
     lista = []

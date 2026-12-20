@@ -231,18 +231,13 @@ def historico_pelo_livro(movs: list[dict]) -> dict | None:
         while ip < len(pend) and pend[ip] <= d:
             for mv in eventos[pend[ip]]:
                 tk, t, x = mv["ticker"].upper(), mv["tipo"], float(mv["quantidade"] or 0)
+                import livro
+                if t not in ("aporte", "resgate"):   # aporte e resgate de renda fixa mudam o valor aplicado, não a quantidade
+                    qtd[tk] = livro.aplicar(qtd.get(tk, 0.0), t, x)
                 if t == "compra":
-                    qtd[tk] = qtd.get(tk, 0.0) + x
                     aplicado += abs(mv["valor_total"] or x * (mv["preco_unitario"] or 0))
                 elif t == "venda":
-                    qtd[tk] = qtd.get(tk, 0.0) - x
                     aplicado -= abs(mv["valor_total"] or x * (mv["preco_unitario"] or 0))
-                elif t == "bonificacao":
-                    qtd[tk] = qtd.get(tk, 0.0) + x
-                elif t == "desdobramento" and x > 0:
-                    qtd[tk] = qtd.get(tk, 0.0) * x
-                elif t == "grupamento" and x > 0:
-                    qtd[tk] = qtd.get(tk, 0.0) / x
             ip += 1
         for tk in qtd:
             if d in series.get(tk, {}):

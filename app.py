@@ -533,7 +533,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(lancamentos.preco_no_dia((qs.get("ticker") or [""])[0], (qs.get("data") or [""])[0]))
         if p == "/api/movimentacoes":
             tk = (qs.get("ticker") or [""])[0]
-            return self._send_json({"ok": True, "movimentacoes": listar_movimentacoes(tk)})
+            from dividendos import corretoras_usadas
+            return self._send_json({"ok": True, "movimentacoes": listar_movimentacoes(tk), "corretoras": corretoras_usadas()})
         if p == "/api/dividendos/calendario":
             return self._send_json({
                 "ok": True,
@@ -977,7 +978,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/carteira/lancar":
             import lancamentos
             res = lancamentos.lancar(str(body.get("ticker") or ""), str(body.get("tipo") or ""), str(body.get("data") or ""),
-                                     body.get("quantidade"), body.get("preco"), desde=str(body.get("desde") or ""))
+                                     body.get("quantidade"), body.get("preco"), desde=str(body.get("desde") or ""),
+                                     corretora=str(body.get("corretora") or ""), custos=body.get("custos"))
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/carteira/datas":
             import lancamentos
@@ -994,7 +996,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/movimentacoes":
             import lancamentos
             res = lancamentos.registrar(str(body.get("ticker") or ""), str(body.get("data") or ""), str(body.get("tipo") or "compra"),
-                                        body.get("quantidade"), body.get("preco_unitario") or 0, observacao=str(body.get("observacao") or ""))
+                                        body.get("quantidade"), body.get("preco_unitario") or 0, observacao=str(body.get("observacao") or ""),
+                                        corretora=str(body.get("corretora") or ""), custos=body.get("custos"))
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/carteira/ideal":
             from carteira_avancada import definir_ideal
@@ -1007,6 +1010,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": False, "erro": "Informe o ticker."}, 400)
             pct = body.get("pct")
             return self._send_json(definir_ideal(tk, float(pct) if pct not in (None, "") else None))
+        if p in ("/api/movimentacoes/corretora", "/api/movimentacoes/detalhes"):
+            from dividendos import detalhar_lancamento
+            try:
+                mid = int(body.get("id"))
+            except (TypeError, ValueError):
+                return self._send_json({"ok": False, "erro": "Lançamento não informado."}, 400)
+            res = detalhar_lancamento(mid, corretora=str(body["corretora"]) if "corretora" in body else None,
+                                      custos=body["custos"] if "custos" in body else None)
+            return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/imposto/custo-bonificacao":
             import imposto
             res = imposto.informar_custo_bonificacao(body.get("itens") or [])

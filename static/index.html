@@ -757,11 +757,13 @@
               </select></label>
             <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" placeholder="100" required inputmode="decimal" /></label>
             <label class="fld"><span>Preço por unidade, em R$</span><input name="preco_unitario" type="number" step="any" min="0" placeholder="32,50" inputmode="decimal" /></label>
-            <label class="fld fld-wide"><span>Observação (opcional)</span><input name="observacao" placeholder="Corretora, nota" autocomplete="off" /></label>
+            <label class="fld"><span>Corretora</span><input name="corretora" list="mov-corretoras" placeholder="Onde você operou" autocomplete="off" /><datalist id="mov-corretoras"></datalist></label>
+            <label class="fld"><span>Custos da nota, em R$ (opcional)</span><input name="custos" type="text" inputmode="decimal" placeholder="corretagem + taxas B3" autocomplete="off" /></label>
+            <label class="fld"><span>Observação (opcional)</span><input name="observacao" placeholder="Nota" autocomplete="off" /></label>
             <button type="submit" class="pill-btn pill-orange">Lançar</button>
           </form>
-          <form id="form-mov-csv" class="doc-form" data-recolher="Colar CSV" data-ajuda="Uma operação por linha, nesta ordem: ticker,data,tipo,quantidade,preco_unitario">
-            <label class="fld fld-wide"><span>Linhas do CSV</span><textarea name="csv" rows="8" placeholder="PETR4,2026-03-10,compra,100,32.50"></textarea></label>
+          <form id="form-mov-csv" class="doc-form" data-recolher="Colar CSV" data-ajuda="Uma operação por linha, nesta ordem: ticker,data,tipo,quantidade,preco_unitario,corretora. A corretora é opcional, mas é ela que separa o day trade.">
+            <label class="fld fld-wide"><span>Linhas do CSV</span><textarea name="csv" rows="8" placeholder="PETR4,2026-03-10,compra,100,32.50,XP"></textarea></label>
             <button type="submit" class="pill-btn pill-orange">Importar</button>
           </form>
           <div id="mov-lista-box" class="table-wrap" data-paginar="10"></div>

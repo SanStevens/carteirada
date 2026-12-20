@@ -5,7 +5,8 @@ memória da bolsa (proventos por tipo, com data com e data de pagamento).
 
 Regras aplicadas (pessoa física, mercado à vista na B3):
 - Operações comuns (swing trade): 15% sobre o ganho líquido do mês. Ações (ON/PN) ficam isentas no mês em que
-  o total vendido em ações, fora do day trade, não passa de R$ 20.000. A isenção não vale para ETF, BDR, opções,
+  o total vendido em ações, fora do day trade, não passa de R$ 20.000: o lucro e o prejuízo das ações desse mês se
+  compensam primeiro; sobrando lucro, ele é isento; sobrando prejuízo, ele fica para abater lucros tributáveis. A isenção não vale para ETF, BDR, opções,
   FII e Fiagro. Units: tratadas sem isenção (posição conservadora, a Receita não deixa claro).
 - Day trade: 20%, com prejuízo compensado só com day trade. É compra e venda do mesmo papel no mesmo dia na MESMA
   corretora: comprar numa e vender noutra no mesmo dia é operação comum (a venda sai do que você já tinha).
@@ -27,7 +28,10 @@ import re
 from collections import OrderedDict, defaultdict
 from datetime import date, timedelta
 
+import regras_ir
+
 ALIQ = {"comum": 0.15, "day_trade": 0.20, "fii": 0.20}
+LIMITE_VENDAS_DECLARAR = 40000.0   # IRPF: soma das vendas em bolsa no ano acima disso obriga a declarar
 LIMITE_ISENCAO = 20000.0
 DARF_MINIMO = 10.0
 CODIGO_DARF = "6015"
@@ -39,27 +43,34 @@ _OPCAO = re.compile(r"^[A-Z]{4}[A-X]\d{1,4}(W\d)?$")
 
 # ------------------------------------------------------------------ classificação do papel
 def classificar(ticker: str) -> dict:
-    """tipo: acao | unit | etf | bdr | opcao | fii | fiagro | fi_infra | outro; categoria: comum | fii | isento."""
+    """tipo: acao | unit | etf | etf_rf | bdr | direito | opcao | fii | fiagro | fi_infra | outro;
+    categoria: comum | fii | isento | retido_fonte (ver regras_ir)."""
     tk = ticker.upper().strip()
     classe = subtipo = None
+    nome = ""
     try:
         from db import conectar
         with conectar() as c:
-            r = c.execute("SELECT classe, subtipo FROM mercado_ativos WHERE ticker=?", (tk,)).fetchone()
+            r = c.execute("SELECT classe, subtipo, COALESCE(nome_empresarial, '') || ' ' || COALESCE(nome_comercial, '') "
+                          "FROM mercado_ativos WHERE ticker=?", (tk,)).fetchone()
             if not r:
-                r = c.execute("SELECT classe, '' FROM ativos WHERE ticker=?", (tk,)).fetchone()
+                r = c.execute("SELECT classe, '', COALESCE(nome, '') FROM ativos WHERE ticker=?", (tk,)).fetchone()
         if r:
-            classe, subtipo = r[0], (r[1] or "").upper()
+            classe, subtipo, nome = r[0], (r[1] or "").upper(), r[2] or ""
     except Exception:
         pass
     import regras_ir
+    misto = False
     if _OPCAO.match(tk):
         tipo = "opcao"
     elif regras_ir.eh_direito_de_subscricao(tk):
         tipo = "direito"
     elif classe == "acao_br":
         tipo = "unit" if subtipo == "UNIT" else "acao"
-    elif classe in ("etf", "bdr", "fii", "fiagro", "fi_infra"):
+    elif classe == "etf":
+        rf = regras_ir.etf_de_renda_fixa(nome)
+        tipo, misto = ("etf_rf" if rf else "etf"), rf is None
+    elif classe in ("bdr", "fii", "fiagro", "fi_infra"):
         tipo = classe
     elif re.search(r"(32|33|34|35|39)$", tk):
         tipo = "bdr"
@@ -69,7 +80,7 @@ def classificar(ticker: str) -> dict:
         tipo = "outro"
     rg = regras_ir.regra(tipo)
     return {"ticker": tk, "tipo": tipo, "categoria": rg.categoria, "isencao_20k": rg.isencao_20k, "provento": rg.provento,
-            "custo_zero_sem_compra": rg.custo_zero_sem_compra}
+            "custo_zero_sem_compra": rg.custo_zero_sem_compra, "etf_misto": misto}
 
 
 # ------------------------------------------------------------------ calendário
@@ -91,7 +102,8 @@ def _movimentos(conn=None) -> list[dict]:
     from db import conectar
     with conectar() as c:
         return [dict(r) for r in c.execute(
-            "SELECT id, ticker, data, tipo, quantidade, preco_unitario, valor_total, COALESCE(instituicao, '') AS instituicao "
+            "SELECT id, ticker, data, tipo, quantidade, preco_unitario, valor_total, COALESCE(instituicao, '') AS instituicao, "
+            "COALESCE(custos, 0) AS custos "
             "FROM movimentacoes ORDER BY data, id")]
 
 
@@ -137,11 +149,27 @@ def processar(movs: list[dict], preco_do_dia=None) -> dict:
         return cls_cache[tk]
 
     for dia, lista in por_dia.items():
-        # eventos de quantidade primeiro (valem para o dia todo)
-        for m in lista:
+        # eventos de quantidade primeiro (valem para o dia todo). Incorporação ou troca de código: o custo das ações que
+        # saem passa inteiro para as que entram, sem venda e sem imposto (só muda o papel e a quantidade)
+        pote_incorp, entradas_incorp = 0.0, sum(float(m["quantidade"] or 0) for m in lista if m["tipo"] == "incorporacao_entrada")
+        for m in sorted(lista, key=lambda m: m["tipo"] != "incorporacao_saida"):
             tk, t, x = m["ticker"].upper(), m["tipo"], float(m["quantidade"] or 0)
             p = pos.setdefault(tk, {"qtd": 0.0, "custo": 0.0})
-            if t == "desdobramento" and x > 0:
+            if t == "incorporacao_saida" and x > 0:
+                fatia = min(1.0, x / p["qtd"]) if p["qtd"] > 1e-9 else 0.0
+                pote_incorp += p["custo"] * fatia
+                p["custo"] -= p["custo"] * fatia
+                p["qtd"] = max(0.0, p["qtd"] - x)
+                if fatia == 0.0:
+                    avisos.append(f"{tk}: saída por incorporação em {dia[8:10]}/{dia[5:7]}/{dia[:4]} sem posição no histórico; confira o extrato.")
+            elif t == "incorporacao_entrada" and x > 0:
+                recebe = pote_incorp * (x / entradas_incorp) if entradas_incorp else 0.0
+                p["qtd"] += x
+                p["custo"] += recebe
+                if recebe == 0:
+                    avisos.append(f"{tk}: entrada por incorporação em {dia[8:10]}/{dia[5:7]}/{dia[:4]} sem o papel de origem no histórico: "
+                                  "entrou com custo zero. Importe o extrato desde a compra do papel antigo.")
+            elif t == "desdobramento" and x > 0:
                 p["qtd"] *= x
             elif t == "grupamento" and x > 0:
                 p["qtd"] /= x
@@ -165,6 +193,7 @@ def processar(movs: list[dict], preco_do_dia=None) -> dict:
         # (Lei 9.959/2000, art. 8º); comprar numa e vender noutra no mesmo dia é operação comum
         dia_tk: dict[tuple, dict] = defaultdict(lambda: {"cq": 0.0, "cv": 0.0, "vq": 0.0, "vv": 0.0})
         sem_preco: list[tuple[str, float]] = []
+        linhas_dia: list[tuple] = []
         for m in lista:
             if m["tipo"] not in ("compra", "venda"):
                 continue
@@ -181,19 +210,38 @@ def processar(movs: list[dict], preco_do_dia=None) -> dict:
                 else:
                     sem_preco.append((tk0, x))
                     continue
-            d = dia_tk[(m["ticker"].upper(), m.get("instituicao") or "")]
-            if m["tipo"] == "compra":
-                d["cq"] += x; d["cv"] += valor
-            else:
-                d["vq"] += x; d["vv"] += valor
+            # custos da nota (corretagem, emolumentos, liquidação): somam no custo da compra e saem do valor da venda
+            custos = float(m.get("custos") or 0)
+            valor = valor + custos if m["tipo"] == "compra" else max(0.0, valor - custos)
+            linhas_dia.append((m["ticker"].upper(), m.get("instituicao") or "", m["tipo"], x, valor))
+        # a mesma corretora com nomes diferentes ("XP" digitado, "XP INVESTIMENTOS CCTVM S/A" do extrato) é uma só;
+        # linha sem corretora vai para a única corretora do dia naquele papel
+        misturou: set[str] = set()
+        for tk0 in {ln[0] for ln in linhas_dia}:
+            nomes = [ln[1] for ln in linhas_dia if ln[0] == tk0]
+            grupo, ambiguo = regras_ir.agrupar_corretoras(nomes)
+            if any(not regras_ir.chave_corretora(n) for n in nomes) and any(regras_ir.chave_corretora(n) for n in nomes):
+                misturou.add(tk0)
+            if ambiguo:
+                avisos.append(f"{tk0}: em {dia[8:10]}/{dia[5:7]}/{dia[:4]} há operação sem corretora e operações em mais de uma corretora. "
+                              "Sem saber onde ela foi feita, a conta não separa o day trade; informe a corretora em Compras e vendas.")
+            for t0, n0, tp0, x0, v0 in (ln for ln in linhas_dia if ln[0] == tk0):
+                d = dia_tk[(tk0, grupo[n0])]
+                if tp0 == "compra":
+                    d["cq"] += x0; d["cv"] += v0
+                else:
+                    d["vq"] += x0; d["vv"] += v0
         sobras: dict[str, dict] = defaultdict(lambda: {"cq": 0.0, "cv": 0.0, "vq": 0.0, "vv": 0.0})
         for (tk, _corretora), d in dia_tk.items():
             info = cl(tk)
             pc = d["cv"] / d["cq"] if d["cq"] else 0.0
             pv = d["vv"] / d["vq"] if d["vq"] else 0.0
             dt = min(d["cq"], d["vq"])
+            if dt > 0 and tk in misturou:
+                avisos.append(f"{tk}: day trade em {dia[8:10]}/{dia[5:7]}/{dia[:4]} juntou operação sem corretora com a corretora do dia. "
+                              "Se foi em outra corretora, informe em Compras e vendas: aí é operação comum.")
             if dt > 0:
-                vendas.append({"data": dia, "ticker": tk, "tipo": info["tipo"], "categoria": "isento" if info["categoria"] == "isento" else "day_trade",
+                vendas.append({"data": dia, "ticker": tk, "tipo": info["tipo"], "categoria": info["categoria"] if info["categoria"] in ("isento", "retido_fonte") else "day_trade",
                                "quantidade": dt, "valor_venda": round(dt * pv, 2), "custo": round(dt * pc, 2),
                                "resultado": round(dt * (pv - pc), 2), "isencao_20k": False, "day_trade": True})
             g = sobras[tk]
@@ -312,6 +360,35 @@ def posicao_em(historico_pos: list[tuple[str, dict]], dia: str) -> dict:
     return atual
 
 
+def acrescimos_darf(principal: float, vencimento: date, pagamento: date) -> dict:
+    """DARF pago depois do vencimento (Lei 9.430/1996, art. 61): multa de 0,33% por dia de atraso, contada do dia
+    seguinte ao vencimento, até 20%; juros = soma das Selic mensais do mês seguinte ao vencimento até o mês anterior ao
+    pagamento, mais 1% no mês do pagamento. Conta para pagar no dia `pagamento`; o Sicalc da Receita confirma."""
+    dias = max(0, (pagamento - vencimento).days)
+    multa_pct = min(0.33 * dias, 20.0)
+    meses = []
+    a, m = vencimento.year, vencimento.month
+    while True:
+        m += 1
+        if m > 12:
+            a, m = a + 1, 1
+        if (a, m) >= (pagamento.year, pagamento.month):
+            break
+        meses.append(f"{a}-{m:02d}")
+    try:
+        import bolsa_historica as bh
+        import bolsa_indicadores as bi
+        with bh.conectar() as c:
+            selic, estimado = bi.selic_dos_meses(c, meses)
+    except Exception:
+        selic, estimado = 0.0, bool(meses)
+    juros_pct = (selic + (1.0 if (pagamento.year, pagamento.month) > (vencimento.year, vencimento.month) else 0.0))
+    multa, juros = principal * multa_pct / 100, principal * juros_pct / 100
+    return {"pagando_em": pagamento.isoformat(), "dias": dias, "multa_pct": round(multa_pct, 2), "multa": round(multa, 2),
+            "juros_pct": round(juros_pct, 2), "juros": round(juros, 2), "total": round(principal + multa + juros, 2),
+            "juros_estimado": estimado}
+
+
 def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | None = None) -> dict:
     hoje = hoje or date.today()
     movs = _movimentos_completos() if movs is None else movs
@@ -338,20 +415,30 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
         res = {"comum": 0.0, "day_trade": 0.0, "fii": 0.0}
         ganho_isento = 0.0
         isento_infra = 0.0
+        retido_fonte = 0.0   # ETF de renda fixa: a administradora retém o IR na venda; não entra no DARF
         sem_custo = [v for v in vs if v.get("sem_custo") or v.get("sem_preco")]
+        acoes_mes = 0.0   # ganho líquido do mês nas ações com isenção: lucro e prejuízo do mesmo mês se compensam antes
         for v in vs:
             if v.get("sem_custo") or v.get("sem_preco"):
                 continue
             if v["categoria"] == "isento":
                 isento_infra += v["resultado"]
+            elif v["categoria"] == "retido_fonte":
+                retido_fonte += v["resultado"]
             elif v["day_trade"]:
                 res["day_trade"] += v["resultado"]
             elif v["categoria"] == "fii":
                 res["fii"] += v["resultado"]
-            elif v["isencao_20k"] and isento_mes and v["resultado"] > 0:
-                ganho_isento += v["resultado"]  # lucro de ações em mês com vendas até R$ 20 mil: isento
+            elif v["isencao_20k"] and isento_mes:
+                acoes_mes += v["resultado"]
             else:
-                res["comum"] += v["resultado"]  # prejuízo de ações conta sempre (pode compensar)
+                res["comum"] += v["resultado"]
+        # mês com vendas de ações até R$ 20 mil: o ganho LÍQUIDO do mês é isento; se o mês fechou no prejuízo, ele fica
+        # guardado para abater lucro tributável depois (não dá para isentar o lucro de uma ação e guardar o prejuízo de outra)
+        if acoes_mes > 0:
+            ganho_isento += acoes_mes
+        else:
+            res["comum"] += acoes_mes
         cats = {}
         ir_mes = 0.0
         for k in ("comum", "day_trade", "fii"):
@@ -367,13 +454,13 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
             ir_mes += imposto
             cats[k] = {"resultado": round(res[k], 2), "prejuizo_anterior": round(antes, 2), "compensado": round(usado, 2),
                        "base": round(base, 2), "aliquota_pct": ALIQ[k] * 100, "imposto": round(imposto, 2), "prejuizo_a_compensar": round(prejuizo[k], 2)}
-        vendas_swing = sum(v["valor_venda"] for v in vs if not v["day_trade"] and v["categoria"] != "isento")
+        vendas_swing = sum(v["valor_venda"] for v in vs if not v["day_trade"] and v["categoria"] not in ("isento", "retido_fonte"))
         irrf_swing = vendas_swing * IRRF_SWING
         if irrf_swing <= 1.0:
             irrf_swing = 0.0  # retenção igual ou menor que R$ 1 é dispensada
         dt_pos = defaultdict(float)
         for v in vs:
-            if v["day_trade"] and v["categoria"] != "isento":
+            if v["day_trade"] and v["categoria"] not in ("isento", "retido_fonte"):
                 dt_pos[v["data"]] += v["resultado"]
         irrf_dt = sum(max(0.0, x) for x in dt_pos.values()) * IRRF_DT
         irrf_saldo += irrf_swing + irrf_dt
@@ -385,6 +472,8 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
             darf = {"valor": round(devido, 2), "codigo": CODIGO_DARF, "periodo_apuracao": (date(int(mes[:4]) + (mes[5:7] == "12"), int(mes[5:7]) % 12 + 1, 1) - timedelta(days=1)).isoformat(),
                     "vencimento": venc.isoformat(), "vencido": venc < hoje,
                     "inclui_meses_anteriores": round(acumulado_darf, 2)}
+            if venc < hoje:
+                darf["atraso"] = acrescimos_darf(devido, venc, hoje)
             acumulado_darf = 0.0
         else:
             darf = None
@@ -395,6 +484,7 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
             saida.append({
                 "mes": mes, "vendas_acoes_swing": round(vendas_acoes, 2), "isento_20k": isento_mes and vendas_acoes > 0,
                 "ganho_isento_acoes": round(ganho_isento, 2), "ganho_isento_fi_infra": round(isento_infra, 2),
+                "resultado_retido_na_fonte": round(retido_fonte, 2),
                 "vendas_total": round(sum(v["valor_venda"] for v in vs), 2),
                 "categorias": cats, "ir_bruto": round(ir_mes, 2),
                 "irrf": {"swing": round(irrf_swing, 2), "day_trade": round(irrf_dt, 2), "abatido": round(abatido, 2), "saldo_a_compensar": round(irrf_saldo, 2)},
@@ -404,10 +494,12 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
             })
     total_darf = sum(m["darf"]["valor"] for m in saida if m["darf"])
     avisos = [m["nota"] for m in movs if m.get("sintetico") and m.get("nota")] + list(r["avisos"])
-    avisos.append("Os custos da nota de corretagem (corretagem, emolumentos e taxa de liquidação) não vêm no extrato da B3. Eles entram no "
-                  "custo da compra e diminuem o preço da venda, ou seja, reduzem o imposto: o valor aqui é o teto. O IR retido na fonte "
-                  "(\"dedo-duro\": 0,005% nas vendas comuns, 1% no day trade) também só aparece na nota e pode ser descontado do DARF. "
-                  "Para fechar a declaração, confira com as notas de corretagem e o informe de rendimentos da corretora.")
+    sem_taxa = sum(1 for m in movs if m["tipo"] in ("compra", "venda") and not m.get("sintetico") and not float(m.get("custos") or 0))
+    if sem_taxa:
+        avisos.append(f"{sem_taxa} compra{'s' if sem_taxa > 1 else ''} e venda{'s' if sem_taxa > 1 else ''} sem os custos da nota de corretagem "
+                      "(corretagem, emolumentos e taxa de liquidação): o extrato da B3 não traz esses valores. Eles entram no custo da compra e "
+                      "diminuem o valor da venda, ou seja, reduzem o imposto: sem eles, o valor aqui é o teto. Informe os custos de cada nota "
+                      "em Compras e vendas (campo \"Custos da nota\"). O IR retido na fonte (\"dedo-duro\") é calculado pela regra e confere com a nota.")
     if any(v["tipo"] == "unit" for v in r["vendas"]):
         avisos.append("Units foram tratadas sem a isenção de R$ 20 mil (posição conservadora): a Receita não deixa claro e há contadores que consideram isenta.")
     if any(v["tipo"] == "outro" for v in r["vendas"]):
@@ -416,6 +508,7 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
     return {
         "ok": True, "ano": ano, "anos": anos, "meses": saida,
         "resumo": {"darf_total": round(total_darf, 2), "darfs": sum(1 for m in saida if m["darf"]),
+                   "darf_total_hoje": round(sum((m["darf"].get("atraso") or {}).get("total", m["darf"]["valor"]) for m in saida if m["darf"]), 2),
                    "abaixo_de_10_guardado": round(saida[-1]["acumulado_para_proximo"], 2) if saida else 0.0,
                    "ganho_isento": round(sum(m["ganho_isento_acoes"] + m["ganho_isento_fi_infra"] for m in saida), 2),
                    "prejuizo_a_compensar": {k: round(v, 2) for k, v in prejuizo_no_ano.items()},
@@ -482,7 +575,8 @@ def _origem(compras: list[tuple[str, str]], data_com: str) -> str:
 
 
 def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]:
-    """Proventos pagos no ano (pela data de pagamento), na quantidade que a pessoa tinha na data com."""
+    """Proventos do ano, na quantidade que a pessoa tinha na data com: dividendo e rendimento pela data de pagamento,
+    JCP pela data do crédito (data com), como no informe de rendimentos da empresa."""
     from bolsa_historica import conectar as conectar_bolsa
     out = []
     ini, fim = ano * 10000 + 101, ano * 10000 + 1231
@@ -525,9 +619,16 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                     evs = [e for e in evs if e["fonte"] == "fundamentus"]
             for e in evs:
                 pag = e["data_pagamento"] or e["data_ex"]
-                if not pag or not (ini <= pag <= fim):
+                dc = e["data_com"] or (e["data_ex"] - 1 if e["data_ex"] else None)
+                if not pag or not dc:
                     continue
-                dc = e["data_com"] or e["data_ex"] - 1
+                # JCP é do ano em que a empresa creditou (data com): creditado e não pago em 31/12 também vai em Bens e
+                # Direitos (grupo 99, código 07). Dividendo e rendimento são do ano em que caíram na conta.
+                if e["tipo"] == "jcp":
+                    if not (ini <= int(dc) <= fim):
+                        continue
+                elif not (ini <= pag <= fim):
+                    continue
                 dcs = f"{str(dc)[:4]}-{str(dc)[4:6]}-{str(dc)[6:8]}"
                 q = posicao_em(historico_pos, dcs).get(tk, {}).get("qtd", 0.0)
                 if q <= 0:
@@ -536,21 +637,133 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                 out.append({"ticker": tk, "tipo": e["tipo"], "data_com": dcs,
                             "pagamento": f"{str(pag)[:4]}-{str(pag)[4:6]}-{str(pag)[6:8]}", "estimado_pagamento": not e["data_pagamento"] or bool(e.get("pagamento_estimado")),
                             "quantidade": q, "valor_por_papel": e["valor"], "bruto": round(bruto, 2), "_bruto": bruto,
-                            "tipo_incerto": e["fonte"] != "fundamentus", "origem": _origem(origens.get(tk, []), dcs)})
+                            "tipo_incerto": e["fonte"] != "fundamentus", "origem": _origem(origens.get(tk, []), dcs),
+                            "a_receber_31_12": e["tipo"] == "jcp" and pag > fim})
     finally:
         if c is not None:
             c.close()
+    out = _conferir_com_extrato(out, ano, tickers)
     # retenção depois de juntar todos: os 10% sobre dividendos dependem do total do mês na mesma empresa (a mesma regra
     # da aba Proventos e do card da carteira)
     import bolsa_ajuste as ba
     acima = ba.dividendos_acima_do_limite((p["ticker"], p["tipo"], p["pagamento"], p["_bruto"], ba.nao_e_empresa(p["ticker"])) for p in out)
     for p in out:
-        aliq = ba.ir_provento(p["ticker"], p["tipo"], p["pagamento"], acima, ba.nao_e_empresa(p["ticker"]))
+        aliq = ba.ir_provento(p["ticker"], p["tipo"], p["pagamento"], acima, ba.nao_e_empresa(p["ticker"]), credito=p["data_com"])
         b = p.pop("_bruto")
         p["irrf"] = round(b * aliq, 2)
         p["liquido"] = round(b - b * aliq, 2)
         p["ficha"] = _ficha_do_provento(p["ticker"], p["tipo"])
     return out
+
+
+def _proventos_do_extrato(tickers: set) -> dict[str, list[dict]]:
+    """Créditos de provento do extrato de Movimentação, somados por papel, dia e tipo (a mesma ação em duas corretoras
+    vira um pagamento só)."""
+    try:
+        from db import conectar
+        with conectar() as c:
+            linhas = c.execute("SELECT ticker, data, tipo, SUM(quantidade), MAX(valor_unitario), SUM(valor) FROM proventos_extrato "
+                               "GROUP BY ticker, data, tipo").fetchall()
+    except Exception:
+        return {}
+    out: dict[str, list[dict]] = {}
+    for tk, d, t, q, vu, v in linhas:
+        if tk in tickers:
+            out.setdefault(tk, []).append({"data": d, "tipo": t, "quantidade": float(q or 0), "valor_unitario": float(vu or 0), "valor": float(v or 0)})
+    return out
+
+
+def _conferir_com_extrato(out: list[dict], ano: int, tickers: set) -> list[dict]:
+    """O extrato de Movimentação diz o que caiu na conta; a memória da bolsa é estimativa. Pagamento achado nos dois
+    (mesmo papel e tipo, até 7 dias de diferença) fica com o valor do extrato; o que só o extrato tem entra; o que só a
+    memória tem fica, marcado, quando o extrato cobre aquele período (a pessoa confere)."""
+    ext = _proventos_do_extrato(tickers)
+    if not ext:
+        return out
+    import bolsa_ajuste as ba
+    from datetime import date as _d
+    usados: set[tuple] = set()
+    compat = {"jcp": ("jcp",), "dividendo": ("dividendo", "rendimento"), "rendimento": ("rendimento", "dividendo")}
+    for p in out:
+        cands = [(i, e) for i, e in enumerate(ext.get(p["ticker"], [])) if (p["ticker"], i) not in usados
+                 and e["tipo"] in compat.get(p["tipo"], (p["tipo"],)) and abs((_d.fromisoformat(e["data"]) - _d.fromisoformat(p["pagamento"])).days) <= 7]
+        if not cands:
+            datas = [e["data"] for e in ext.get(p["ticker"], [])]
+            p["fora_do_extrato"] = bool(datas) and min(datas) <= p["pagamento"] <= max(datas)
+            continue
+        i, e = min(cands, key=lambda x: abs((_d.fromisoformat(x[1]["data"]) - _d.fromisoformat(p["pagamento"])).days))
+        usados.add((p["ticker"], i))
+        bruto = _bruto_do_extrato(e, p["ticker"], p["data_com"])
+        p["memoria_bruto"], p["conferido_extrato"] = p["bruto"], True
+        p["bruto"], p["_bruto"] = round(bruto, 2), bruto
+        if e["quantidade"]:
+            p["quantidade"] = e["quantidade"]
+        if e["valor_unitario"]:
+            p["valor_por_papel"] = e["valor_unitario"]
+    for tk, lst in ext.items():   # pago, mas a memória da bolsa não tem: entra pelo extrato
+        for i, e in enumerate(lst):
+            if (tk, i) in usados or not (f"{ano}-01-01" <= e["data"] <= f"{ano}-12-31"):
+                continue
+            bruto = _bruto_do_extrato(e, tk, e["data"])
+            out.append({"ticker": tk, "tipo": e["tipo"], "data_com": e["data"], "pagamento": e["data"], "estimado_pagamento": False,
+                        "quantidade": e["quantidade"], "valor_por_papel": e["valor_unitario"], "bruto": round(bruto, 2), "_bruto": bruto,
+                        "tipo_incerto": False, "origem": "extrato", "conferido_extrato": True, "so_no_extrato": True,
+                        "a_receber_31_12": False})
+    return out
+
+
+def _bruto_do_extrato(e: dict, ticker: str, credito: str) -> float:
+    """Valor bruto de um crédito do extrato. O extrato traz o que caiu na conta: no JCP (e no dividendo acima de
+    R$ 50 mil no mês), já sem o IR; quantidade × valor por papel dá o bruto quando vem preenchido."""
+    import bolsa_ajuste as ba
+    return ba.bruto_do_credito(e["valor"], e["quantidade"], e["valor_unitario"], e["tipo"], e["data"], credito)
+
+
+def _bens_renda_fixa(ano: int) -> list[dict]:
+    """Renda fixa da carteira em Bens e Direitos, pelo valor aplicado (custo) em 31/12: o aplicado de hoje refeito com
+    os aportes e resgates lançados depois de cada data. Título vencido antes de 31/12 entra zerado."""
+    import regras_ir
+    try:
+        from db import conectar
+        with conectar() as c:
+            ativos = [dict(x) for x in c.execute("SELECT ticker, nome, quantidade, preco_medio, indexador, taxa_anual, data_aplicacao, "
+                                                  "data_vencimento, criado_em FROM ativos WHERE classe = 'renda_fixa' AND COALESCE(exemplo, 0) = 0")]
+            movs = [dict(x) for x in c.execute("SELECT ticker, data, tipo, preco_unitario FROM movimentacoes WHERE tipo IN ('aporte', 'resgate')")]
+    except Exception:
+        return []
+    out = []
+    for a in ativos:
+        hoje_aplicado = float(a["quantidade"] or 0) * float(a["preco_medio"] or 0)
+        meus = [m for m in movs if m["ticker"] == a["ticker"]]
+        def aplicado_em(dia: str) -> float:
+            depois = sum((float(m["preco_unitario"] or 0) if m["tipo"] == "aporte" else -float(m["preco_unitario"] or 0))
+                         for m in meus if m["data"][:10] > dia)
+            inicio = (a["data_aplicacao"] or a["criado_em"] or "")[:10]
+            if inicio and inicio > dia:
+                return 0.0
+            if a["data_vencimento"] and str(a["data_vencimento"])[:10] <= dia:
+                return 0.0
+            return max(0.0, hoje_aplicado - depois)
+        atual, anterior = aplicado_em(f"{ano}-12-31"), aplicado_em(f"{ano - 1}-12-31")
+        if not atual and not anterior:
+            continue
+        g = regras_ir.bens_renda_fixa(f"{a['ticker']} {a['nome'] or ''}")
+        partes = [a["nome"] or a["ticker"]]
+        if a["indexador"]:
+            partes.append(f"indexador {a['indexador']}" + (f" {float(a['taxa_anual']):g}%" if a["taxa_anual"] else ""))
+        if a["data_aplicacao"]:
+            partes.append(f"aplicado em {_br_data(str(a['data_aplicacao'])[:10])}")
+        if a["data_vencimento"]:
+            partes.append(f"vencimento em {_br_data(str(a['data_vencimento'])[:10])}")
+        out.append({"ticker": a["ticker"], "tipo": "renda_fixa", "grupo": g[0], "codigo": g[1], "codigo_nome": g[2], "cnpj": "",
+                    "quantidade": float(a["quantidade"] or 0), "situacao_anterior": round(anterior, 2), "situacao_atual": round(atual, 2),
+                    "discriminacao": ", ".join(partes) + ". Valor aplicado (custo); o CNPJ da instituição emissora está no informe do banco.",
+                    "sem_data_aplicacao": not a["data_aplicacao"]})
+    return out
+
+
+def _br_data(d: str) -> str:
+    return f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d and len(d) >= 10 else ""
 
 
 def _ficha_do_provento(ticker: str, tipo: str) -> str:
@@ -562,6 +775,8 @@ def _ficha_do_provento(ticker: str, tipo: str) -> str:
         return "tributavel_exterior"
     if prov == "confira":
         return "conferir"
+    if prov == "exclusiva_fonte":
+        return "exclusiva_fonte"
     if tipo == "jcp":
         return "jcp"
     if tipo == "rendimento" or prov == "rendimento_isento":
@@ -571,7 +786,7 @@ def _ficha_do_provento(ticker: str, tipo: str) -> str:
 
 def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     movs = _movimentos_completos() if movs is None else movs
-    if not movs:
+    if not movs and not _bens_renda_fixa(ano):
         return {"ok": True, "vazio": True, "aviso": "Sem livro de movimentações: importe o extrato da B3."}
     r = processar(movs)
     fim_ano, fim_ant = f"{ano}-12-31", f"{ano - 1}-12-31"
@@ -588,7 +803,7 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     def cnpj_de(tk: str, tipo: str) -> str:
         """CNPJ oficial: companhia pelo cadastro FCA da CVM, fundo pelo informe mensal da CVM."""
         try:
-            if tipo in ("fii", "fiagro", "fi_infra", "etf"):
+            if tipo in ("fii", "fiagro", "fi_infra", "etf", "etf_rf"):
                 from fii_cvm import dados_fundo
                 d = dados_fundo(tk) or {}
                 c = d.get("cnpj") if d.get("ok") else None
@@ -600,6 +815,13 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
         c = re.sub(r"\D", "", c or "")
         return f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}" if len(c) == 14 else ""
 
+    corretoras_tk: dict[str, list[str]] = {}
+    for m in movs:   # onde o papel está custodiado: as corretoras das compras, na ordem em que apareceram
+        nome = regras_ir.nome_corretora(m.get("instituicao"))
+        if nome and m["tipo"] == "compra" and m["data"][:10] <= fim_ano:
+            lst = corretoras_tk.setdefault(m["ticker"].upper(), [])
+            if nome not in lst:
+                lst.append(nome)
     bens = []
     for tk in sorted(set(pos_fim) | set(pos_ant)):
         info = classificar(tk)
@@ -607,17 +829,41 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
         g = _bens(info["tipo"])
         n = nomes.get(tk, {})
         pm = b["custo"] / b["qtd"] if b["qtd"] else 0
-        tipo_txt = {"acao": "ações", "unit": "units", "fii": "cotas do FII", "fiagro": "cotas do Fiagro", "etf": "cotas do ETF",
+        tipo_txt = {"acao": "ações", "unit": "units", "fii": "cotas do FII", "fiagro": "cotas do Fiagro", "etf": "cotas do ETF", "etf_rf": "cotas do ETF de renda fixa",
                     "bdr": "BDRs", "fi_infra": "cotas do FI-Infra", "opcao": "opções"}.get(info["tipo"], "papéis")
         disc = (f"{b['qtd']:g} {tipo_txt} {tk}" + (f" de {n['nome']}" if n.get("nome") else "") +
                 ", custo médio de R$ " + f"{pm:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") +
-                ". Custódia na B3." if b["qtd"] else f"{tk}: posição zerada em {ano}.")
+                ". Custódia na B3" + (f", corretora {' / '.join(corretoras_tk[tk])}" if corretoras_tk.get(tk) else "") + "."
+                if b["qtd"] else f"{tk}: posição zerada em {ano}.")
         bens.append({"ticker": tk, "tipo": info["tipo"], "grupo": g[0] if g else None, "codigo": g[1] if g else None,
                      "codigo_nome": g[2] if g else "Confira o grupo e o código no programa da Receita para este tipo de papel.",
                      "cnpj": cnpj_de(tk, info["tipo"]) or n.get("cnpj") or "", "quantidade": b["qtd"], "situacao_anterior": round(a["custo"], 2),
                      "situacao_atual": round(b["custo"], 2), "discriminacao": disc})
-    tickers = {m["ticker"].upper() for m in movs}
+    bens += _bens_renda_fixa(ano)
+    tickers = {m["ticker"].upper() for m in movs if m["tipo"] not in ("aporte", "resgate")}
     provs = _proventos_do_ano(ano, r["posicoes"], tickers)
+    # JCP creditado e ainda não pago em 31/12: Bens e Direitos, grupo 99, código 07 (sai no ano em que for pago)
+    jcp_ant: dict[str, float] = {}
+    try:
+        for p in _proventos_do_ano(ano - 1, r["posicoes"], tickers):
+            if p.get("a_receber_31_12"):
+                jcp_ant[p["ticker"]] = jcp_ant.get(p["ticker"], 0.0) + p["liquido"]
+    except Exception:
+        pass
+    jcp_agora: dict[str, list] = {}
+    for p in provs:
+        if p.get("a_receber_31_12"):
+            jcp_agora.setdefault(p["ticker"], []).append(p)
+    for tk in sorted(set(jcp_agora) | set(jcp_ant)):
+        atual = round(sum(p["liquido"] for p in jcp_agora.get(tk, [])), 2)
+        anterior = round(jcp_ant.get(tk, 0.0), 2)
+        n = nomes.get(tk) or {}
+        quando = ", ".join(sorted({_br_data(p["pagamento"]) for p in jcp_agora.get(tk, [])}))
+        bens.append({"ticker": tk, "tipo": "jcp_a_receber", "grupo": "99", "codigo": "07",
+                     "codigo_nome": "Juros sobre capital próprio creditados, mas não pagos",
+                     "cnpj": n.get("cnpj") or cnpj_de(tk, "acao") or "", "quantidade": 0, "situacao_anterior": anterior, "situacao_atual": atual,
+                     "discriminacao": (f"JCP de {tk}" + (f" ({n['nome']})" if n.get("nome") else "") + f" creditado em {ano} e a receber"
+                                       + (f" em {quando}" if quando else "") + ", valor líquido.") if atual else f"JCP de {tk} creditado em {ano - 1}, recebido em {ano}."})
     soma = lambda ficha, campo="liquido": round(sum(p[campo] for p in provs if p["ficha"] == ficha), 2)
     ap = apurar(ano, movs)
     ganho_isento = sum(m["ganho_isento_acoes"] for m in ap.get("meses", []))
@@ -631,9 +877,42 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     if any(p["ficha"] == "tributavel_exterior" for p in provs):
         avisos.append("Dividendo de BDR é rendimento do exterior e é tributável: não entra nos isentos. Confira no informe da corretora "
                       "como declarar e se há imposto a pagar (as regras do IRPF para rendimentos do exterior mudaram com a Lei 14.754/2023).")
+    if any(v["categoria"] == "retido_fonte" and v["data"][:4] == str(ano) for v in r["vendas"]) or any(p["ficha"] == "exclusiva_fonte" for p in provs):
+        avisos.append("ETF de renda fixa: o IR da venda e das distribuições é retido na fonte pela administradora (15% a 25%, pelo prazo "
+                      "médio da carteira), por isso não gera DARF. O ganho vai em Rendimentos Sujeitos à Tributação Exclusiva; o valor "
+                      "líquido e o IR retido estão no informe de rendimentos da corretora.")
     if any(p["ficha"] == "conferir" for p in provs):
         avisos.append("Proventos de " + ", ".join(sorted({p["ticker"] for p in provs if p["ficha"] == "conferir"})) + " (ETF ou papel sem regra "
                       "conhecida) ficaram em \"a conferir\": o tratamento depende do tipo de fundo; veja no informe da administradora.")
+    if any(b["tipo"] == "renda_fixa" for b in bens):
+        avisos.append("Renda fixa em Bens e Direitos pelo valor aplicado (custo). Os rendimentos (resgates e vencimentos: CDB e Tesouro em "
+                      "Tributação Exclusiva, código 06; LCI e LCA em Isentos, código 12) e o CNPJ do emissor estão no informe do banco ou da corretora."
+                      + (" Títulos sem data de aplicação (" + ", ".join(b["ticker"] for b in bens if b.get("sem_data_aplicacao")) + ") foram contados "
+                         "desde o cadastro no app: informe a data no título." if any(b.get("sem_data_aplicacao") for b in bens) else ""))
+    mistos = sorted({tk for tk in {m["ticker"].upper() for m in movs if m["tipo"] not in ("aporte", "resgate") and m["data"][:4] <= str(ano)}
+                     if classificar(tk).get("etf_misto")})
+    if mistos:
+        avisos.append(f"ETF que mistura renda fixa e ações ({', '.join(mistos)}): o app conta como ETF de ações (15% no DARF, sem isenção). "
+                      "Se a administradora tributa como renda fixa (IR retido na fonte), o informe dela mostra; nesse caso não pague DARF por esse papel.")
+    if any(p["ficha"] == "rendimento_isento" for p in provs):
+        avisos.append("Rendimento de FII e Fiagro é isento para pessoa física quando o fundo tem cotas negociadas só em bolsa e pelo menos "
+                      "100 cotistas, e você tem menos de 10% das cotas (Lei 11.033/2004, art. 3º, com as mudanças da Lei 14.754/2023). "
+                      "Fora disso, o rendimento é tributado a 20% na fonte; o informe da administradora diz como ele foi tratado.")
+    conferidos = [p for p in provs if p.get("conferido_extrato")]
+    if conferidos:
+        difere = [p for p in conferidos if p.get("memoria_bruto") is not None and abs(p["memoria_bruto"] - p["bruto"]) > max(0.05, p["bruto"] * 0.01)]
+        so_ext = [p for p in conferidos if p.get("so_no_extrato")]
+        txt = f"{len(conferidos)} de {len(provs)} proventos conferidos com o extrato de Movimentação da B3 (vale o que caiu na conta)."
+        if difere:
+            txt += " A estimativa da memória da bolsa era diferente em: " + ", ".join(
+                f"{p['ticker']} {_br_data(p['pagamento'])} (estimado R$ {p['memoria_bruto']:.2f}, extrato R$ {p['bruto']:.2f})".replace(".", ",") for p in difere[:8]) + "."
+        if so_ext:
+            txt += " Entraram só pelo extrato: " + ", ".join(sorted({p["ticker"] for p in so_ext})) + "."
+        avisos.append(txt)
+    fora = sorted({f"{p['ticker']} {_br_data(p['pagamento'])}" for p in provs if p.get("fora_do_extrato")})
+    if fora:
+        avisos.append("Pagamentos que a memória da bolsa calcula mas o extrato de Movimentação não mostra, no período que ele cobre: "
+                      + ", ".join(fora[:10]) + ". Confira no informe: pode ser posição diferente na data com ou ação emprestada.")
     if any(p["tipo_incerto"] for p in provs):
         avisos.append("Alguns proventos vieram de fonte que não separa dividendo de JCP: confira no informe de rendimentos da corretora.")
     if any(p["estimado_pagamento"] for p in provs):
@@ -642,14 +921,34 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     if informados:
         avisos.append("Proventos de " + ", ".join(informados) + " foram contados a partir da data que você informou para a posição, sem extrato "
                       "da B3: se houve compras em datas diferentes, importe o extrato para a conta ficar exata.")
+    # obrigatoriedade pela bolsa: vendas no ano acima de R$ 40 mil ou qualquer ganho tributável (o programa da Receita
+    # pergunta por elas; as outras regras, como renda e patrimônio, o app não conhece)
+    vendas_ano = round(sum(v["valor_venda"] for v in r["vendas"] if v["data"][:4] == str(ano)), 2)
+    ganho_tributavel = any(c["base"] > 0 or (k == "day_trade" and c["resultado"] > 0)
+                           for m in ap.get("meses", []) for k, c in m["categorias"].items())
+    motivos = []
+    if ano <= 2021 and vendas_ano > 0:   # até o IRPF 2022, qualquer venda em bolsa obrigava; o limite de R$ 40 mil veio depois
+        motivos.append("vendeu em bolsa no ano (até 2021 qualquer venda obrigava a declarar)")
+    elif vendas_ano > LIMITE_VENDAS_DECLARAR:
+        motivos.append(f"vendeu R$ {vendas_ano:,.2f} em bolsa no ano, acima de R$ {LIMITE_VENDAS_DECLARAR:,.0f}".replace(",", "X").replace(".", ",").replace("X", "."))
+    if ganho_tributavel:
+        motivos.append("teve ganho tributável em bolsa")
+    if motivos:
+        avisos.append(f"Pela bolsa, você é obrigado a declarar o IRPF de {ano}: " + " e ".join(motivos) + ".")
     avisos.append("Os valores daqui conferem o informe de rendimentos da corretora e das empresas, que é o documento oficial: em diferença, vale o informe.")
     return {
         "ok": True, "ano": ano, "bens_e_direitos": bens,
+        "obrigatoriedade": {"obrigado_pela_bolsa": bool(motivos), "motivos": motivos, "vendas_no_ano": vendas_ano},
         "rendimentos_isentos": {
             "dividendos": soma("dividendo_isento", "bruto"), "dividendos_irrf": soma("dividendo_isento", "irrf"),
             "rendimentos_fii_fiagro": soma("rendimento_isento"),
             "ganho_acoes_ate_20mil": round(ganho_isento, 2), "ganho_fi_infra": round(infra, 2)},
-        "tributacao_exclusiva": {"jcp_liquido": soma("jcp"), "jcp_irrf": soma("jcp", "irrf"), "jcp_bruto": soma("jcp", "bruto")},
+        "tributacao_exclusiva": {"jcp_liquido": soma("jcp"), "jcp_irrf": soma("jcp", "irrf"), "jcp_bruto": soma("jcp", "bruto"),
+                                 # ETF de renda fixa: resultado das vendas e distribuições, com o IR já retido pela administradora
+                                 "etf_renda_fixa_resultado": round(sum(m.get("resultado_retido_na_fonte", 0) for m in ap.get("meses", [])), 2),
+                                 "etf_renda_fixa_distribuicoes": soma("exclusiva_fonte", "bruto"),
+                                 "etf_renda_fixa_papeis": sorted({v["ticker"] for v in r["vendas"] if v["categoria"] == "retido_fonte" and v["data"][:4] == str(ano)}
+                                                                 | {p["ticker"] for p in provs if p["ficha"] == "exclusiva_fonte"})},
         # dividendo de BDR: rendimento do exterior, tributável (não vai em isentos); ETF e papel sem regra: confira no informe
         "tributaveis_exterior": {"bdr_dividendos": soma("tributavel_exterior", "bruto"),
                                  "papeis": sorted({p["ticker"] for p in provs if p["ficha"] == "tributavel_exterior"})},

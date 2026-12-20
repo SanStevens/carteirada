@@ -76,6 +76,9 @@ def montar_pacote(ano: int) -> tuple[bytes, str]:
          ["Rendimentos Sujeitos à Tributação Exclusiva", "Juros sobre capital próprio, líquido", _n(te.get("jcp_liquido"))],
          ["Rendimentos Sujeitos à Tributação Exclusiva", "Juros sobre capital próprio, bruto", _n(te.get("jcp_bruto"))],
          ["Rendimentos Sujeitos à Tributação Exclusiva", "IR retido na fonte sobre o JCP", _n(te.get("jcp_irrf"))]]
+        + ([["Rendimentos Sujeitos à Tributação Exclusiva", "ETF de renda fixa (" + ", ".join(te.get("etf_renda_fixa_papeis") or []) + "): vendas e distribuições, IR retido pela administradora",
+             _n((te.get("etf_renda_fixa_resultado") or 0) + (te.get("etf_renda_fixa_distribuicoes") or 0))]]
+           if (te.get("etf_renda_fixa_resultado") or te.get("etf_renda_fixa_distribuicoes")) else [])
         + ([["Rendimentos Tributáveis do Exterior", "Dividendos de BDR (" + ", ".join(ex["papeis"]) + "), confira no informe", _n(ex.get("bdr_dividendos"))]]
            if (ex := (dec or {}).get("tributaveis_exterior") or {}).get("bdr_dividendos") else [])
         + ([["A conferir no informe", "Proventos de ETF e outros (" + ", ".join(ac["papeis"]) + "), o tratamento depende do fundo", _n(ac.get("valor"))]]

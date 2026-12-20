@@ -45,14 +45,9 @@ def quantidade_na_data(movs: list, ate_inclusive: int, splits: list[tuple[int, f
     for d, _, t, x in sorted(linha):
         if t == "split":
             q *= x
-        elif t in ("compra", "bonificacao", "aporte", "subscricao"):
-            q += x
-        elif t in ("venda", "resgate"):
-            q = max(0.0, q - x)
-        elif t == "desdobramento" and x > 0:
-            q *= x
-        elif t == "grupamento" and x > 0:
-            q /= x
+        else:
+            import livro
+            q = livro.aplicar(q, t, x, piso_zero=True)
     return q
 
 
@@ -139,7 +134,7 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
     renda_por_papel: dict[str, float] = {}
     for g in regs:
         e, tk, pag = g["e"], g["tk"], g["pag"]
-        liquido = g["bruto"] * (1 - ba.ir_provento(tk, e["tipo"], pag, acima, g["fii"]))
+        liquido = g["bruto"] * (1 - ba.ir_provento(tk, e["tipo"], pag, acima, g["fii"], credito=e.get("data_com")))
         eh_renda = e["tipo"] in ba.TIPOS_RENDA  # amortização é capital de volta: aparece nos próximos, não na renda
         if eh_renda and not e.get("futuro") and e["data_ex"] > um_ano:
             renda_por_papel[tk] = renda_por_papel.get(tk, 0.0) + liquido

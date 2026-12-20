@@ -16,6 +16,7 @@ URL_SGS = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados?formato=
 SERIES = {
     "ipca": (433, 1980),  # % ao mês
     "cdi": (12, 1986),    # % ao dia
+    "selic_mensal": (4390, 2000),   # % no mês (Selic acumulada no mês): juros de mora do DARF pago atrasado
 }
 PAUSAS_NOVA_TENTATIVA_S = (2, 5, 10, 0)   # quatro pedidos no máximo, com espera crescente entre eles
 
@@ -76,6 +77,26 @@ def atualizar(conn: sqlite3.Connection, hoje: date | None = None) -> dict:
     if falhas:
         raise RuntimeError(" · ".join(falhas))
     return resumo
+
+
+def selic_dos_meses(conn: sqlite3.Connection, meses: list[str]) -> tuple[float, bool]:
+    """Soma das Selic mensais (% no mês) dos meses 'AAAA-MM' pedidos. Mês ainda sem taxa publicada usa a última
+    conhecida, e a segunda resposta diz que houve estimativa."""
+    if not meses:
+        return 0.0, False
+    linhas = dict(conn.execute("SELECT data / 100, valor FROM indicador WHERE serie = 'selic_mensal'").fetchall())
+    if not linhas:
+        return 0.0, True
+    ultimo = linhas[max(linhas)]
+    soma, estimado = 0.0, False
+    for m in meses:
+        chave = int(m[:4]) * 100 + int(m[5:7])
+        if chave in linhas:
+            soma += linhas[chave]
+        else:
+            soma += ultimo
+            estimado = True
+    return soma, estimado
 
 
 def fator(conn: sqlite3.Connection, serie: str, de: int, ate: int) -> float | None:

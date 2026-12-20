@@ -20,10 +20,13 @@ OBS_INICIAL = "posição inicial (já estava na carteira)"
 def _posicao_livro(ticker: str, ate: str | None = None) -> dict:
     """Quantidade e custo do papel pelo livro (mesma conta do imposto), até o dia pedido."""
     import imposto
-    movs = [m for m in imposto._movimentos_completos() if str(m["ticker"]).upper() == ticker]
+    todos = imposto._movimentos_completos()
+    movs = [m for m in todos if str(m["ticker"]).upper() == ticker]
     if not movs:
         return {"qtd": 0.0, "custo": 0.0, "linhas": 0}
-    p = imposto.posicao_em(imposto.processar(movs)["posicoes"], ate or date.today().isoformat()).get(ticker) or {}
+    import livro
+    base = todos if livro.tem_incorporacao(movs) else movs   # incorporação traz o custo de outro papel: conta com o livro todo
+    p = imposto.posicao_em(imposto.processar(base)["posicoes"], ate or date.today().isoformat()).get(ticker) or {}
     return {"qtd": float(p.get("qtd") or 0.0), "custo": float(p.get("custo") or 0.0), "linhas": len(movs)}
 
 
@@ -361,7 +364,7 @@ def sincronizar_posicao(ticker: str, db_path: str | None = None) -> dict:
 
 def situacao(ticker: str, db_path: str | None = None) -> dict:
     """O que a gaveta de lançamento precisa saber: posição na carteira, posição no livro e as linhas do papel."""
-    from dividendos import listar_movimentacoes
+    from dividendos import corretoras_usadas, listar_movimentacoes
     tk = ticker.strip().upper()
     with conectar(db_path) as conn:
         a = _ativo(conn, tk)
@@ -372,10 +375,12 @@ def situacao(ticker: str, db_path: str | None = None) -> dict:
             "livro": {"quantidade": livro["qtd"], "linhas": livro["linhas"]},
             # a posição cadastrada tem papéis que o livro não explica: o primeiro lançamento registra a posição inicial
             "precisa_inicial": bool(a) and qtd - livro["qtd"] > 1e-6,
-            "movimentacoes": listar_movimentacoes(tk, db_path=db_path)}
+            "movimentacoes": listar_movimentacoes(tk, db_path=db_path),
+            "corretoras": corretoras_usadas(db_path=db_path)}
 
 
-def lancar(ticker: str, tipo: str, data: str, quantidade: float, preco: float, desde: str = "", db_path: str | None = None) -> dict:
+def lancar(ticker: str, tipo: str, data: str, quantidade: float, preco: float, desde: str = "", db_path: str | None = None,
+           corretora: str = "", custos=0) -> dict:
     from dividendos import registrar_movimentacao
     tk = (ticker or "").strip().upper()
     tipo = (tipo or "").strip().lower()
@@ -425,7 +430,14 @@ def lancar(ticker: str, tipo: str, data: str, quantidade: float, preco: float, d
         for i, ln in enumerate(inicial["linhas"]):
             registrar_movimentacao(tk, ln["data"], "compra", ln["quantidade"], ln["preco"], observacao=_obs_inicial(inicial, i), db_path=db_path)
     apurado_antes = _resultado_vendas(tk, dia)
-    r = registrar_movimentacao(tk, dia, tipo, qtd, px, db_path=db_path)
+    try:
+        from dividendos import _numero
+        taxa = _numero(custos) if custos not in (None, "") else 0.0
+    except ValueError:
+        return {"ok": False, "erro": "Os custos da nota precisam ser um valor em reais, como 4,90."}
+    if taxa < 0:
+        return {"ok": False, "erro": "Os custos da nota não podem ser negativos."}
+    r = registrar_movimentacao(tk, dia, tipo, qtd, px, db_path=db_path, instituicao=corretora, custos=taxa)
     if not r.get("ok"):
         return r
     pos = sincronizar_posicao(tk, db_path=db_path)
@@ -435,13 +447,14 @@ def lancar(ticker: str, tipo: str, data: str, quantidade: float, preco: float, d
     return out
 
 
-def registrar(ticker: str, data: str, tipo: str, quantidade, preco_unitario=0, observacao: str = "", db_path: str | None = None) -> dict:
+def registrar(ticker: str, data: str, tipo: str, quantidade, preco_unitario=0, observacao: str = "", db_path: str | None = None,
+              corretora: str = "", custos=0) -> dict:
     """Entrada única do livro pela tela: compra e venda seguem a regra da posição; desdobramento, grupamento e
     bonificação entram no livro e a carteira acompanha quando já acompanhava o livro nesse papel."""
     from dividendos import registrar_movimentacao
     tipo = (tipo or "compra").strip().lower()
     if tipo in ("compra", "venda"):
-        return lancar(ticker, tipo, data, quantidade, preco_unitario, db_path=db_path)
+        return lancar(ticker, tipo, data, quantidade, preco_unitario, db_path=db_path, corretora=corretora, custos=custos)
     tk = (ticker or "").strip().upper()
     with conectar(db_path) as conn:
         a = _ativo(conn, tk)

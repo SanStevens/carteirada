@@ -234,14 +234,16 @@
     const q0 = Number(S.carteira.quantidade) || 0, pm0 = Number(S.carteira.preco_medio) || 0, hoje = hojeISO();
     const historico = () => S.movimentacoes.length
       ? `<ul class="lc-linhas">${S.movimentacoes.map((m) => `<li><span class="num">${dataBR(m.data)}</span><span class="mov-tipo ${m.tipo === "venda" ? "venda" : m.tipo === "compra" ? "compra" : ""}">${e(m.tipo)}</span>
-          <span class="num lc-q">${qtd(m.quantidade)} × ${brl(m.preco_unitario)}${m.observacao && !/^posição inicial/.test(m.observacao) ? `<small>${e(m.observacao)}</small>` : ""}</span>
+          <span class="num lc-q">${qtd(m.quantidade)} × ${brl(m.preco_unitario)}${m.instituicao ? `<small>${e(m.instituicao)}</small>` : ""}${m.observacao && !/^posição inicial/.test(m.observacao) ? `<small>${e(m.observacao)}</small>` : ""}</span>
           <button type="button" class="link-btn mov-apagar" data-lc-apagar="${m.id}">apagar</button>${/^posição inicial/.test(m.observacao || "") ? `<small class="lc-nota">${e(m.observacao)}</small>` : ""}</li>`).join("")}</ul>`
       : `<p class="muted lc-vazio">Nenhum lançamento ainda. As ${qtd(q0)} que já estão na carteira entram no histórico como posição inicial junto com o primeiro lançamento.</p>`;
     const campos = `<input type="hidden" name="ticker" value="${e(p.ticker)}"><input type="hidden" name="tipo" value="${tipo}">
       ${alternador([["compra", "Comprei"], ["venda", "Vendi"]], tipo)}
       <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" inputmode="decimal" required placeholder="100"></label>
       <label class="fld"><span>Preço por unidade, em R$</span><input name="preco" type="number" step="any" min="0" inputmode="decimal" required value="${p.preco != null ? Number(p.preco).toFixed(2) : ""}"></label>
-      <label class="fld fld-wide"><span>Data da operação</span><input name="data" type="date" required max="${hoje}" value="${hoje}"></label>
+      <label class="fld"><span>Data da operação</span><input name="data" type="date" required max="${hoje}" value="${hoje}"></label>
+      <label class="fld"><span>Corretora</span><input name="corretora" list="lc-corretoras" autocomplete="off" placeholder="Onde você operou" value="${e((S.corretoras || [])[0] || "")}"><datalist id="lc-corretoras">${(S.corretoras || []).map((c) => `<option value="${e(c)}">`).join("")}</datalist></label>
+      <label class="fld fld-wide"><span>Custos da nota, em R$ (opcional)</span><input name="custos" type="text" inputmode="decimal" autocomplete="off" placeholder="corretagem + emolumentos + liquidação: reduzem o imposto"></label>
       ${S.precisa_inicial ? `<label class="fld fld-wide"><span>Desde quando você tem as ${qtd(q0)} que já estão na carteira</span><input name="desde" type="date" max="${hoje}" value="${e(S.carteira.desde || hoje)}"></label>` : ""}
       <div class="lc-conta" id="lc-conta"></div>
       <div class="lc-hist"><strong>Histórico de ${e(p.ticker)}</strong><div id="lc-hist">${historico()}</div></div>`;

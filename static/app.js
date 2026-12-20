@@ -1294,18 +1294,55 @@ async function carregarMovimentacoesUI() {
   const filtro = (document.getElementById("mov-busca")?.value || "").trim().toUpperCase();
   const movs = (d.movimentacoes || []).filter((m) => !filtro || String(m.ticker).toUpperCase().includes(filtro));
   const qtd = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+  const dl = document.getElementById("mov-corretoras");
+  if (dl) dl.innerHTML = (d.corretoras || []).map((c) => `<option value="${esc(c)}">`).join("");
+  // a corretora separa o day trade: compra e venda sem ela ganham um "informar" que vira campo ali mesmo
+  const corretoraCel = (m) => !/^(compra|venda)$/i.test(m.tipo || "") ? `<td class="muted">—</td>`
+    : m.instituicao ? `<td class="mov-corretora"><button type="button" class="link-btn" data-mov-campo="corretora" data-mov-id="${m.id}" data-atual="${esc(m.instituicao)}" title="Trocar a corretora">${esc(m.instituicao)}</button></td>`
+    : `<td class="mov-corretora"><button type="button" class="link-btn mov-informar" data-mov-campo="corretora" data-mov-id="${m.id}" data-atual="">informar</button></td>`;
+  const custosCel = (m) => !/^(compra|venda)$/i.test(m.tipo || "") ? `<td class="num muted">—</td>`
+    : `<td class="num mov-custos"><button type="button" class="link-btn ${m.custos ? "" : "mov-vazio"}" data-mov-campo="custos" data-mov-id="${m.id}" data-atual="${m.custos ? String(m.custos).replace(".", ",") : ""}" title="Custos da nota de corretagem">${m.custos ? fmtBRL(m.custos) : "informar"}</button></td>`;
+  // extrato importado antes de o app guardar a corretora: reimportar o mesmo arquivo preenche, sem duplicar
+  const semCorretoraB3 = (d.movimentacoes || []).filter((m) => /^(compra|venda)$/i.test(m.tipo || "") && !m.instituicao && /^B3 /.test(m.observacao || "")).length;
+  let dica = document.getElementById("mov-dica-corretora");
+  if (!dica) { dica = document.createElement("p"); dica.id = "mov-dica-corretora"; dica.className = "mov-dica"; box.before(dica); }
+  dica.hidden = !semCorretoraB3;
+  dica.innerHTML = semCorretoraB3 ? `${semCorretoraB3} ${semCorretoraB3 > 1 ? "compras e vendas vieram" : "operação veio"} do extrato da B3 antes de o app guardar a corretora. Importe o mesmo extrato de <b>Negociação</b> de novo: nada duplica e a corretora se preenche sozinha. Ela separa o day trade de cada corretora no imposto.` : "";
   box.innerHTML = `<table>
-    <thead><tr><th>Data</th><th>Ativo</th><th>Operação</th><th class="num">Quantidade</th><th class="num">Preço</th><th class="num">Total</th><th></th></tr></thead>
+    <thead><tr><th>Data</th><th>Ativo</th><th>Operação</th><th>Corretora</th><th class="num">Quantidade</th><th class="num">Preço</th><th class="num">Total</th><th class="num">Custos da nota</th><th></th></tr></thead>
     <tbody>${movs.map((m) => `<tr>
       <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong>${/^posição inicial/.test(m.observacao || "") ? `<small class="mov-nota">${esc(m.observacao)}</small>` : ""}</td><td><span class="mov-tipo ${/venda/i.test(m.tipo) ? "venda" : /compra/i.test(m.tipo) ? "compra" : ""}">${esc(String(m.tipo || "").replace(/_/g, " "))}</span></td>
-      <td class="num">${qtd(m.quantidade)}</td><td class="num">${fmtBRL(m.preco_unitario)}</td><td class="num">${fmtBRL((m.quantidade || 0) * (m.preco_unitario || 0))}</td>
+      ${corretoraCel(m)}<td class="num">${qtd(m.quantidade)}</td><td class="num">${fmtBRL(m.preco_unitario)}</td><td class="num">${fmtBRL((m.quantidade || 0) * (m.preco_unitario || 0))}</td>${custosCel(m)}
       <td class="num"><button type="button" class="link-btn mov-apagar" data-mov-apagar="${m.id}">apagar</button></td>
-    </tr>`).join("") || `<tr><td colspan="7" class="muted">${filtro ? "Nenhum lançamento de " + esc(filtro) + "." : "Nenhuma operação lançada ainda. Importe o extrato da B3 ou lance a primeira compra."}</td></tr>`}</tbody></table>`;
+    </tr>`).join("") || `<tr><td colspan="9" class="muted">${filtro ? "Nenhum lançamento de " + esc(filtro) + "." : "Nenhuma operação lançada ainda. Importe o extrato da B3 ou lance a primeira compra."}</td></tr>`}</tbody></table>`;
   window.ligarRecolherPaginar?.(box.parentElement);
 }
 document.getElementById("mov-busca")?.addEventListener("input", () => carregarMovimentacoesUI());
 ganchoAba("lancamentos", () => carregarMovimentacoesUI());
 // apagar uma operação muda proventos e imposto: pede um segundo clique, sem popup
+document.getElementById("mov-lista-box")?.addEventListener("click", (e) => {
+  const c = e.target.closest("[data-mov-campo]");
+  if (!c) return;
+  const td = c.parentElement, id = c.dataset.movId, campo = c.dataset.movCampo;
+  td.innerHTML = campo === "corretora"
+    ? `<input class="mov-corretora-in" list="mov-corretoras" value="${esc(c.dataset.atual)}" placeholder="Corretora" aria-label="Corretora">`
+    : `<input class="mov-corretora-in num" inputmode="decimal" value="${esc(c.dataset.atual)}" placeholder="R$ 0,00" aria-label="Custos da nota">`;
+  const inp = td.querySelector("input");
+  inp.focus(); inp.select();
+  let feito = false;
+  const salvar = async () => {
+    if (feito) return; feito = true;
+    const nome = inp.value.trim();
+    if (nome === c.dataset.atual) { carregarMovimentacoesUI(); return; }
+    const r = await (await fetch("/api/movimentacoes/detalhes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, [campo]: nome }) })).json();
+    const okMsg = campo === "corretora" ? (nome ? `Corretora salva. O imposto já separa o day trade de ${r.ticker} por ela.` : "Corretora apagada.")
+      : `Custos de ${fmtBRL(r.custos || 0)} salvos: entram no preço médio e no resultado da venda de ${r.ticker}.`;
+    window.toast?.(r.ok ? okMsg : (r.erro || "Não deu para salvar."), r.ok ? "ok" : "erro");
+    carregarMovimentacoesUI();
+  };
+  inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); salvar(); } if (ev.key === "Escape") { feito = true; carregarMovimentacoesUI(); } });
+  inp.addEventListener("blur", salvar);
+});
 document.getElementById("mov-lista-box")?.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-mov-apagar]");
   if (!b) return;
@@ -1876,7 +1913,7 @@ document.getElementById("mov-b3-arquivo")?.addEventListener("change", async (e) 
   e.target.value = "";
   if (!d.ok) { out.innerHTML = `<p class="neg">${esc(d.erro || "Não consegui ler o arquivo.")}</p>`; return; }
   const fmtQ = (v) => v == null ? "—" : Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
-  out.innerHTML = `<p class="pos">${esc(f.name)} (${d.formato === "negociacao" ? "Negociação" : "Movimentação"}): ${d.importadas} movimentações novas${d.repetidas ? `, ${d.repetidas} já estavam no livro` : ""}${d.precos_corrigidos ? `, ${d.precos_corrigidos} ${d.precos_corrigidos > 1 ? "frações vendidas em leilão ganharam" : "fração vendida em leilão ganhou"} o preço que estava faltando` : ""}.</p>
+  out.innerHTML = `<p class="pos">${esc(f.name)} (${d.formato === "negociacao" ? "Negociação" : "Movimentação"}): ${d.importadas} movimentações novas${d.repetidas ? `, ${d.repetidas} já estavam no livro` : ""}${d.precos_corrigidos ? `, ${d.precos_corrigidos} ${d.precos_corrigidos > 1 ? "frações vendidas em leilão ganharam" : "fração vendida em leilão ganhou"} o preço que estava faltando` : ""}${d.proventos_do_extrato ? `, ${d.proventos_do_extrato} ${d.proventos_do_extrato > 1 ? "proventos que caíram na conta passaram" : "provento que caiu na conta passou"} a conferir a declaração` : ""}.</p>
     ${d.posicao_digitada_substituida?.length ? `<p class="muted">${d.posicao_digitada_substituida.map(esc).join(", ")}: a posição que você digitou à mão deu lugar às compras do extrato${d.posicao_digitada_mantida?.length ? `; ficou com a data que você informou só a parte de antes do extrato (${d.posicao_digitada_mantida.map(esc).join(", ")})` : ""}.</p>` : ""}
     ${d.problemas.length ? `<ul class="b3-lista neg">${d.problemas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
     ${d.divergencias.length ? `<p class="muted">Posição pelo extrato diferente da carteira cadastrada (a carteira não foi mexida):</p>

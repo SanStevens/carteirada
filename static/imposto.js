@@ -18,6 +18,10 @@
     if (AP.ok && !AP.vazio) {
       ANO = AP.ano;
       DEC = await (await fetch("/api/imposto/declaracao?ano=" + ANO, { cache: "no-store" })).json();
+    } else if (AP.ok) {   // sem bolsa, mas com renda fixa cadastrada: a declaração ainda tem Bens e Direitos
+      const h = new Date();
+      ANO = ANO || (h.getMonth() < 5 ? h.getFullYear() - 1 : h.getFullYear());
+      DEC = await (await fetch("/api/imposto/declaracao?ano=" + ANO, { cache: "no-store" })).json();
     }
     await window.FaltamDatas?.carregar();
     render();
@@ -33,7 +37,7 @@
     if (m.darf) {
       const d = m.darf;
       return `<td><button class="ir-darf ${d.vencido ? "vencido" : ""}" data-darf="${e(m.mes)}" title="Clique para ver os campos do DARF">
-        <b>${brl(d.valor)}</b><small>${d.vencido ? "venceu" : "vence"} ${dataBR(d.vencimento)}</small></button></td>`;
+        <b>${brl(d.atraso ? d.atraso.total : d.valor)}</b><small>${d.vencido ? "venceu" : "vence"} ${dataBR(d.vencimento)}${d.atraso ? " · com multa e juros" : ""}</small></button></td>`;
     }
     if (m.acumulado_para_proximo) return `<td class="muted" title="DARF abaixo de R$ 10 não se paga: soma com o próximo">guardado ${brl(m.acumulado_para_proximo)}</td>`;
     return '<td class="muted">Nada a pagar</td>';
@@ -101,11 +105,12 @@
     if (!m || !m.darf) return "";
     const d = m.darf;
     const campos = [["02 · Período de apuração", dataBR(d.periodo_apuracao)], ["03 · CPF", "o seu"], ["04 · Código da receita", d.codigo],
-      ["06 · Data de vencimento", dataBR(d.vencimento)], ["07 · Valor do principal", n(d.valor)], ["10 · Valor total", n(d.valor) + (d.vencido ? " + multa e juros" : "")]];
+      ["06 · Data de vencimento", dataBR(d.vencimento)], ["07 · Valor do principal", n(d.valor)],
+      ...(d.atraso ? [["08 · Valor da multa", n(d.atraso.multa)], ["09 · Valor dos juros", n(d.atraso.juros)], ["10 · Valor total", n(d.atraso.total)]] : [["10 · Valor total", n(d.valor)]])];
     return `<div class="ficha ir-darf-painel"><div class="ficha-cab"><strong>DARF de ${mesBR(m.mes)}</strong><button type="button" class="ficha-x" data-fechar-darf aria-label="Fechar">×</button></div>
       <div class="ir-darf-campos">${campos.map(([k, v]) => `<div><span>${k}</span><b class="num">${e(v)}</b><button class="link-btn" data-copiar="${e(v)}">copiar</button></div>`).join("")}</div>
       ${d.inclui_meses_anteriores ? `<p class="muted">Inclui ${brl(d.inclui_meses_anteriores)} de meses anteriores que ficaram abaixo de R$ 10.</p>` : ""}
-      ${d.vencido ? '<p class="neg">Venceu: gere no Sicalc da Receita, que soma multa (0,33% ao dia, até 20%) e juros pela Selic.</p>' : ""}
+      ${d.atraso ? `<p class="neg">Venceu há ${d.atraso.dias} dia${d.atraso.dias === 1 ? "" : "s"}. Pagando hoje (${dataBR(d.atraso.pagando_em)}): multa de ${n(d.atraso.multa_pct)}% (0,33% ao dia, até 20%) e juros de ${n(d.atraso.juros_pct)}% (Selic dos meses de atraso + 1% no mês do pagamento)${d.atraso.juros_estimado ? ", com a Selic do último mês publicado repetida nos meses que o Banco Central ainda não divulgou" : ""}. Pague no mesmo dia: os valores mudam a cada dia. O Sicalc da Receita confere a conta.</p>` : ""}
       <p class="muted">Gere e pague pelo Sicalc Web da Receita Federal ou pelo app da Receita, com estes campos. Composição: IR ${brl(m.ir_bruto)} − IRRF ${brl(m.irrf.abatido)}${d.inclui_meses_anteriores ? " + acumulado " + brl(d.inclui_meses_anteriores) : ""}.</p></div>`;
   }
 
@@ -134,6 +139,7 @@
           ${ri.ganho_fi_infra ? linha("Ganho com FI-Infra", ri.ganho_fi_infra) : ""}</div>
         <div class="ir-bloco"><h4>Rendimentos Sujeitos à Tributação Exclusiva</h4>
           ${linha("Juros sobre capital próprio (líquido)", te.jcp_liquido, `bruto ${brl(te.jcp_bruto)} · retido na fonte ${brl(te.jcp_irrf)}`)}
+          ${te.etf_renda_fixa_resultado || te.etf_renda_fixa_distribuicoes ? linha("ETF de renda fixa (IR retido pela administradora)", (te.etf_renda_fixa_resultado || 0) + (te.etf_renda_fixa_distribuicoes || 0), `${(te.etf_renda_fixa_papeis || []).map(e).join(", ")} · vendas ${brl(te.etf_renda_fixa_resultado || 0)} · distribuições ${brl(te.etf_renda_fixa_distribuicoes || 0)} · o líquido está no informe`) : ""}
           ${DEC.tributaveis_exterior?.bdr_dividendos ? `<h4>Rendimentos Tributáveis do Exterior</h4>${linha("Dividendos de BDR", DEC.tributaveis_exterior.bdr_dividendos, `${DEC.tributaveis_exterior.papeis.map(e).join(", ")} · tributável, confira no informe da corretora`)}` : ""}
           ${DEC.a_conferir?.valor ? `<h4>A conferir no informe</h4>${linha("Proventos de ETF e outros", DEC.a_conferir.valor, `${DEC.a_conferir.papeis.map(e).join(", ")} · o tratamento depende do tipo de fundo`)}` : ""}
           <h4>Renda Variável</h4><p class="ir-sub">O resultado de cada mês, o prejuízo acumulado e o IR pago são os da apuração mensal acima.</p></div>
@@ -149,11 +155,12 @@
     const agora = new Date(), hoje = new Date(agora.getTime() - agora.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     const bruto = DEC.proventos.reduce((t, p) => t + (p.bruto || 0), 0), liq = DEC.proventos.reduce((t, p) => t + (p.liquido || 0), 0);
     const aCair = DEC.proventos.filter((p) => p.pagamento > hoje), liqCair = aCair.reduce((t, p) => t + (p.liquido || 0), 0);
-    const origem = { informada: "pela data que você informou", lancada: "por compra que você lançou" };
+    const origem = { informada: "pela data que você informou", lancada: "por compra que você lançou", extrato: "só no extrato da B3" };
+    const selo = (p) => p.conferido_extrato ? '<small class="ir-origem ir-conferido">conferido no extrato</small>' : p.fora_do_extrato ? '<small class="ir-origem neg">não está no extrato</small>' : "";
     return `<div class="card"><p class="ir-ajuda">São os dividendos, JCP e rendimentos que somamos nas fichas da declaração: só entra o que você tinha direito na data-com. Total bruto ${brl(bruto)}, líquido ${brl(liq)}${aCair.length
       ? `, sendo ${brl(liqCair)} com pagamento marcado até o fim do ano (a aba Proventos mostra esse valor em A receber)` : ""}.</p>
       <div class="table-wrap" data-paginar="12"><table class="ir-tab"><thead><tr><th>Papel</th><th>Tipo</th><th>Data-com</th><th>Pagamento</th><th class="num">Quantidade</th><th class="num">Por papel</th><th class="num">Bruto</th><th class="num">Líquido</th></tr></thead>
-      <tbody>${DEC.proventos.map((p) => `<tr><td><b>${e(p.ticker)}</b>${origem[p.origem] ? `<small class="ir-origem">${origem[p.origem]}</small>` : ""}</td><td>${e(p.tipo)}${p.tipo_incerto ? " ?" : ""}</td><td>${dataBR(p.data_com)}</td><td>${dataBR(p.pagamento)}${p.estimado_pagamento ? " *" : ""}</td>
+      <tbody>${DEC.proventos.map((p) => `<tr><td><b>${e(p.ticker)}</b>${origem[p.origem] ? `<small class="ir-origem">${origem[p.origem]}</small>` : ""}${p.origem === "extrato" ? "" : selo(p)}</td><td>${e(p.tipo)}${p.tipo_incerto ? " ?" : ""}</td><td>${dataBR(p.data_com)}</td><td>${dataBR(p.pagamento)}${p.estimado_pagamento ? " *" : ""}</td>
         <td class="num">${n(p.quantidade, 0)}</td><td class="num">${n(p.valor_por_papel, 4)}</td><td class="num">${brl(p.bruto)}</td><td class="num">${brl(p.liquido)}</td></tr>`).join("")}</tbody></table></div>
       ${DEC.proventos.some((p) => p.estimado_pagamento) ? '<p class="ir-sub ir-centro">* data de pagamento estimada: a empresa ainda não publicou a data.</p>' : ""}</div>`;
   }
@@ -211,7 +218,7 @@
     const fd = window.FaltamDatas?.cardHtml("Sem a data de compra, a conta do imposto não sabe o que você tinha em cada data de corte e deixa esses papéis de fora.") || "";
     if (AP.vazio) {
       root.innerHTML = `${fd}<div class="card ir-vazio"><h3>Imposto do investidor</h3><p>${e(AP.aviso)}</p>
-        <p class="muted">Com o extrato, o app apura cada mês (isenção de R$ 20 mil, day trade, FII, prejuízo a compensar, IRRF), mostra o DARF com vencimento e monta Bens e Direitos, rendimentos isentos e JCP da declaração.</p></div>`;
+        <p class="muted">Com o extrato, o app apura cada mês (isenção de R$ 20 mil, day trade, FII, prejuízo a compensar, IRRF), mostra o DARF com vencimento e monta Bens e Direitos, rendimentos isentos e JCP da declaração.</p></div>${DEC && DEC.ok && !DEC.vazio ? declaracaoHtml() : ""}`;
       return;
     }
     const r = AP.resumo, pz = r.prejuizo_a_compensar;
@@ -226,7 +233,7 @@
       ${fd}
       ${bonusCardHtml()}
       ${UI.faixa([
-        { rot: "A pagar em DARF no ano", val: UI.dinheiro(r.darf_total), cls: r.darf_total ? "ambar" : "", sub: `${r.darfs} guia${r.darfs === 1 ? "" : "s"} · código 6015${r.abaixo_de_10_guardado ? ` · ${brl(r.abaixo_de_10_guardado)} guardado: abaixo de R$ 10 só paga quando somar` : ""}` },
+        { rot: "A pagar em DARF no ano", val: UI.dinheiro(r.darf_total), cls: r.darf_total ? "ambar" : "", sub: `${r.darfs} guia${r.darfs === 1 ? "" : "s"} · código 6015${r.darf_total_hoje > r.darf_total + 0.004 ? ` · ${brl(r.darf_total_hoje)} pagando hoje, com multa e juros dos vencidos` : ""}${r.abaixo_de_10_guardado ? ` · ${brl(r.abaixo_de_10_guardado)} guardado: abaixo de R$ 10 só paga quando somar` : ""}` },
         { rot: "Lucro que ficou isento", val: UI.dinheiro(r.ganho_isento), cls: r.ganho_isento ? "pos" : "", sub: "ações em meses com vendas até R$ 20 mil não pagam IR" },
         { rot: "Prejuízo guardado", val: UI.dinheiro(prej), cls: prej ? "neg" : "", sub: prej ? `abate o imposto dos próximos lucros · comuns ${brl(pz.comum)} · day trade ${brl(pz.day_trade)} · FII ${brl(pz.fii)}` : "nenhum prejuízo para abater" },
         { rot: "IR retido que sobrou", val: UI.dinheiro(r.irrf_sobra_para_declaracao), sub: "o “dedo-duro” da corretora: entra na declaração anual" },

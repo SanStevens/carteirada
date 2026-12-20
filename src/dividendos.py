@@ -154,9 +154,9 @@ def calcular_tributacao_provento(
     if tp == "jcp":
         if jur in ("JTF", "PARAISO_FISCAL"):
             return {"aliquota": 0.25, "aliquota_pct": 25.0, "regra": "BR_JCP_JTF_25", "observacao": "JCP pago a residente em jurisdição de tributação favorecida (25%)."}
-        if dt >= "2026-01-01" or (not dt and ano >= 2026):   # vale a data do pagamento ou crédito, não a da apuração
+        if dt >= "2026-01-01" or (not dt and ano >= 2026):   # vale a data do pagamento ou crédito (a primeira), não a da apuração
             return {"aliquota": 0.175, "aliquota_pct": 17.5, "regra": "BR_JCP_LC_224_17_5",
-                    "observacao": "JCP pago a partir de 2026 tem IRRF de 17,5% (Lei Complementar 224/2025)."}
+                    "observacao": "JCP pago ou creditado a partir de 2026 tem IRRF de 17,5% (Lei Complementar 224/2025)."}
         return {"aliquota": 0.15, "aliquota_pct": 15.0, "regra": "BR_JCP_LEI_9249_15", "observacao": "JCP sujeito a IRRF de 15% (Lei 9.249/1995)."}
 
     if tp in ("rendimento_fii", "rendimento_fiagro"):
@@ -249,7 +249,7 @@ def _livro_do_papel(tk: str, db_path: str | None = None) -> list[dict]:
     try:
         import livro_eventos
         completo = livro_eventos.completar([{**r, "ticker": tk} for r in rows])
-        ordem = {"grupamento": 0, "desdobramento": 0, "bonificacao": 0}
+        ordem = {"grupamento": 0, "desdobramento": 0, "bonificacao": 0, "incorporacao_saida": 0, "incorporacao_entrada": 0}
         completo = sorted(completo, key=lambda m: ((m["data"] or "")[:10], ordem.get(m["tipo"], 1), m.get("id") or 0))
     except Exception:
         completo = rows
@@ -300,16 +300,8 @@ def _quantidade_em(rows: list[dict], d_com: str, d_ex: str) -> tuple[float, str]
             # Sem data_com: compra na data_ex (d_mov == d_ex) NAO da direito!
             if d_mov >= d_ex:
                 continue
-        tp = (r["tipo"] or "").lower()
-        q = float(r["quantidade"] or 0.0)
-        if tp in ("compra", "bonificacao", "aporte"):
-            qtd += q
-        elif tp in ("venda", "resgate"):
-            qtd = max(0.0, qtd - q)
-        elif tp == "desdobramento" and q > 0:
-            qtd *= q
-        elif tp == "grupamento" and q > 0:
-            qtd /= q
+        import livro
+        qtd = livro.aplicar(qtd, r["tipo"], r["quantidade"], piso_zero=True)
     modo = "REAL_MOVIMENTACOES" if d_com else "DIREITO_ESTIMADO"
     return round(qtd, 6), modo
 
@@ -390,7 +382,7 @@ def registrar_provento(
         status_norm = "ANUNCIADO"
 
     trib = calcular_tributacao_provento(
-        tp, moeda=moeda_u, data_evento=d_pag or d_com or d_ex or "",
+        tp, moeda=moeda_u, data_evento=(min(x for x in (d_pag, d_com) if x) if (d_pag or d_com) else (d_ex or "")) if tp == "jcp" else (d_pag or d_com or d_ex or ""),
         tipo_investidor=tipo_investidor, jurisdicao=jurisdicao,
         pais_emissor=pais_emissor, aliquota_override_pct=aliquota_override_pct,
     )
@@ -503,7 +495,7 @@ def recalcular_elegibilidade_proventos(ticker: str = "", db_path: str | None = N
         st_dir = "DIREITO_CONFIRMADO" if modo == "REAL_MOVIMENTACOES" else ("DIREITO_ESTIMADO" if modo == "DIREITO_ESTIMADO" else "HISTORICO_INSUFICIENTE")
         aliq = (float(r["aliquota_ir_pct"]) / 100.0) if r["aliquota_ir_pct"] is not None else 0.0
         if (r["tipo_evento"] == "jcp" and (r["regra_tributaria"] or "") in ("", "BR_JCP_LEI_9249_15")
-                and (r["data_pagamento"] or r["data_com"] or r["data_ex"] or "")[:10] >= "2026-01-01"):
+                and min(x for x in ((r["data_pagamento"] or "")[:10], (r["data_com"] or "")[:10], "9999") if x) >= "2026-01-01"):
             aliq = 0.175   # linha gravada pela regra antiga: JCP pago de 2026 em diante retém 17,5%
             with conectar(db_path) as conn:
                 conn.execute("UPDATE proventos SET aliquota_ir_pct = 17.5, regra_tributaria = 'BR_JCP_LC_224_17_5' WHERE id = ?", (r["id"],))
@@ -518,6 +510,7 @@ def recalcular_elegibilidade_proventos(ticker: str = "", db_path: str | None = N
             )
         atualizados += 1
     aplicar_limite_dividendos(db_path)
+    aplicar_extrato_nos_proventos(db_path)
     return atualizados
 
 
@@ -530,8 +523,11 @@ def registrar_movimentacao(
     moeda: str = "BRL",
     observacao: str = "",
     db_path: str | None = None,
+    instituicao: str = "",
+    custos: float = 0.0,
 ) -> dict:
-    """Cadastra movimentação real (compra, venda, desdobramento, grupamento, bonificacao) e recalcula direitos."""
+    """Cadastra movimentação real (compra, venda, desdobramento, grupamento, bonificacao) e recalcula direitos.
+    `instituicao` é a corretora: decide o day trade (mesmo dia, mesmo papel, MESMA corretora)."""
     tk = ticker.strip().upper()
     dt = (data or "").strip()[:10]
     tp = (tipo or "compra").strip().lower()
@@ -553,14 +549,104 @@ def registrar_movimentacao(
     with conectar(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, criado_em)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, criado_em, instituicao, custos)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (tk, dt, tp, qtd, px, total, (moeda or "BRL").upper(), observacao.strip(), agora_iso()),
+            (tk, dt, tp, qtd, px, total, (moeda or "BRL").upper(), observacao.strip(), agora_iso(), _nome_corretora(instituicao),
+             round(max(0.0, float(custos or 0)), 2) if tp in ("compra", "venda") else 0.0),
         )
         mid = cur.lastrowid
     recalc = recalcular_elegibilidade_proventos(tk, db_path=db_path)
     return {"ok": True, "id": mid, "ticker": tk, "data": dt, "tipo": tp, "quantidade": qtd, "proventos_recalculados": recalc}
+
+
+def _nome_corretora(v) -> str:
+    import regras_ir
+    return regras_ir.nome_corretora(v)
+
+
+def corretoras_usadas(db_path: str | None = None) -> list[str]:
+    """Corretoras que já aparecem no livro, da mais usada para a menos: viram sugestão no campo, para o nome digitado
+    bater com o do extrato da B3."""
+    with conectar(db_path) as conn:
+        return [r[0] for r in conn.execute("SELECT instituicao, COUNT(*) n FROM movimentacoes WHERE COALESCE(instituicao, '') != '' "
+                                           "GROUP BY instituicao ORDER BY n DESC, instituicao")]
+
+
+def aplicar_extrato_nos_proventos(db_path: str | None = None) -> int:
+    """O extrato de Movimentação diz o que caiu na conta: o pagamento da lista de proventos que bate (mesmo papel e tipo,
+    até 7 dias de diferença) fica com o valor, a quantidade e a data do extrato. Roda depois de toda conta que refaz os
+    proventos pela quantidade, para a aba Proventos, o imposto e o card mostrarem o mesmo número."""
+    import bolsa_ajuste as ba
+    try:
+        with conectar(db_path) as conn:
+            grupos = conn.execute("SELECT ticker, data, tipo, SUM(quantidade), MAX(valor_unitario), SUM(valor) FROM proventos_extrato "
+                                  "GROUP BY ticker, data, tipo").fetchall()
+    except Exception:
+        return 0
+    compat = {"jcp": ("jcp",), "dividendo": ("dividendo", "rendimento"), "rendimento": ("rendimento", "dividendo")}
+    feitos = 0
+    with conectar(db_path) as conn:
+        usados: set[int] = set()
+        for tk, d, tp, q, vu, v in grupos:
+            q, vu, v = float(q or 0), float(vu or 0), float(v or 0)
+            linhas = conn.execute("SELECT id, tipo_evento, data_pagamento, data_com, aliquota_ir_pct FROM proventos WHERE UPPER(ticker) = ? "
+                                  "AND status != 'CANCELADO' AND data_pagamento IS NOT NULL", (tk.upper(),)).fetchall()
+            cands = [r for r in linhas if r["id"] not in usados and (r["tipo_evento"] or "").lower() in compat.get(tp, (tp,))
+                     and abs((date.fromisoformat(r["data_pagamento"][:10]) - date.fromisoformat(d)).days) <= 7]
+            if not cands:
+                continue
+            r = min(cands, key=lambda x: abs((date.fromisoformat(x["data_pagamento"][:10]) - date.fromisoformat(d)).days))
+            usados.add(r["id"])
+            bruto = ba.bruto_do_credito(v, q, vu, tp, d, r["data_com"])
+            aliq = float(r["aliquota_ir_pct"] or 0) / 100.0
+            liquido = v if bruto - v > 0.005 else bruto * (1 - aliq)
+            conn.execute("UPDATE proventos SET valor_bruto = ?, valor_liquido = ?, imposto_retido = ?, quantidade_elegivel = COALESCE(NULLIF(?, 0), quantidade_elegivel), "
+                         "valor_por_ativo = COALESCE(NULLIF(?, 0), valor_por_ativo), data_pagamento = ?, status_pagamento = 'PAGAMENTO_CONFIRMADO', "
+                         "status = 'PAGO', evidencia_pagamento = 'Extrato de Movimentação da B3', fonte_data_pagamento = 'extrato B3' WHERE id = ?",
+                         (round(bruto, 4), round(liquido, 4), round(bruto - liquido, 4), q, vu, d, r["id"]))
+            feitos += 1
+    return feitos
+
+
+def _numero(v) -> float:
+    t = str(v if v is not None else "").strip().replace("R$", "").replace(" ", "")
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    return float(t or 0)
+
+
+def detalhar_lancamento(mov_id: int, corretora: str | None = None, custos=None, db_path: str | None = None) -> dict:
+    """Completa (ou corrige) a corretora e os custos da nota de uma compra ou venda já lançada."""
+    with conectar(db_path) as conn:
+        row = conn.execute("SELECT ticker, tipo FROM movimentacoes WHERE id = ?", (int(mov_id),)).fetchone()
+        if not row:
+            return {"ok": False, "erro": "Lançamento não encontrado."}
+        if row["tipo"] not in ("compra", "venda"):
+            return {"ok": False, "erro": "Corretora e custos da nota só valem para compra e venda."}
+        out = {"ok": True, "id": int(mov_id), "ticker": row["ticker"]}
+        if corretora is not None:
+            out["corretora"] = _nome_corretora(corretora)
+            conn.execute("UPDATE movimentacoes SET instituicao = ? WHERE id = ?", (out["corretora"], int(mov_id)))
+        if custos is not None:
+            try:
+                c = _numero(custos)
+            except ValueError:
+                return {"ok": False, "erro": "Os custos precisam ser um valor em reais, como 4,90."}
+            if c < 0:
+                return {"ok": False, "erro": "Os custos não podem ser negativos."}
+            out["custos"] = round(c, 2)
+            conn.execute("UPDATE movimentacoes SET custos = ? WHERE id = ?", (out["custos"], int(mov_id)))
+    try:
+        import lancamentos
+        lancamentos._invalidar()
+    except Exception:
+        pass
+    return out
+
+
+def informar_corretora(mov_id: int, corretora: str, db_path: str | None = None) -> dict:
+    return detalhar_lancamento(mov_id, corretora=corretora, db_path=db_path)
 
 
 def listar_movimentacoes(ticker: str = "", db_path: str | None = None) -> list[dict]:
@@ -587,7 +673,7 @@ def excluir_movimentacao(mov_id: int, db_path: str | None = None) -> dict:
 
 
 def importar_movimentacoes_csv(csv_texto: str, db_path: str | None = None) -> dict:
-    """Importa movimentações coladas na tela: `ticker,data,tipo,quantidade,preco_unitario[,moeda,observacao]`, com ou sem
+    """Importa movimentações coladas na tela: `ticker,data,tipo,quantidade,preco_unitario[,corretora,observacao]`, com ou sem
     a linha de cabeçalho (a tela pede só as linhas). Colar o mesmo texto de novo não duplica: a linha igual (papel, dia,
     tipo, quantidade e preço) que já está no livro é pulada, respeitando quantas vezes aparece. Compra e venda sem preço
     são recusadas, porque viram custo zero ou prejuízo que não existiu."""
@@ -597,9 +683,10 @@ def importar_movimentacoes_csv(csv_texto: str, db_path: str | None = None) -> di
     sep = ";" if texto.count(";") > texto.count(",") else ","
     linhas = [ln for ln in csv.reader(io.StringIO(texto), delimiter=sep) if any(c.strip() for c in ln)]
     cab = [c.strip().lower() for c in linhas[0]]
-    campos = ["ticker", "data", "tipo", "quantidade", "preco_unitario", "moeda", "observacao"]
+    campos = ["ticker", "data", "tipo", "quantidade", "preco_unitario", "corretora", "observacao"]
     if {"ticker", "ativo"} & set(cab):
-        apelidos = {"ativo": "ticker", "date": "data", "operacao": "tipo", "qtd": "quantidade", "preco": "preco_unitario"}
+        apelidos = {"ativo": "ticker", "date": "data", "operacao": "tipo", "qtd": "quantidade", "preco": "preco_unitario",
+                    "instituicao": "corretora", "instituição": "corretora", "taxas": "custos", "custos da nota": "custos"}
         campos = [apelidos.get(c, c) for c in cab]
         linhas = linhas[1:]
     with conectar(db_path) as conn:
@@ -632,8 +719,12 @@ def importar_movimentacoes_csv(csv_texto: str, db_path: str | None = None) -> di
             contagem[k] -= 1
             repetidas += 1
             continue
-        res = registrar_movimentacao(tk, dt, tp, q, px, moeda=(r.get("moeda") or "BRL").upper(),
-                                     observacao=r.get("observacao") or "CSV", db_path=db_path)
+        corretora, moeda = r.get("corretora") or "", r.get("moeda") or "BRL"
+        if corretora.upper() in ("BRL", "USD", "EUR"):   # formato antigo: a 6ª coluna era a moeda
+            corretora, moeda = "", corretora
+        res = registrar_movimentacao(tk, dt, tp, q, px, moeda=moeda.upper(),
+                                     observacao=r.get("observacao") or "CSV", db_path=db_path, instituicao=corretora,
+                                     custos=_numero(r.get("custos")) if r.get("custos") else 0.0)
         if res.get("ok"):
             importados += 1
         else:
@@ -845,6 +936,7 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
         if r.get("ok"):
             salvos += 1
     aplicar_limite_dividendos(db_path)
+    aplicar_extrato_nos_proventos(db_path)
     return salvos
 
 
@@ -860,7 +952,13 @@ def aplicar_limite_dividendos(db_path: str | None = None) -> int:
             "UPDATE proventos SET aliquota_ir_pct = 17.5, regra_tributaria = 'BR_JCP_LC_224_17_5', "
             "imposto_retido = ROUND(COALESCE(valor_bruto, 0) * 0.175, 4), valor_liquido = ROUND(COALESCE(valor_bruto, 0) * 0.825, 4) "
             "WHERE tipo_evento = 'jcp' AND COALESCE(regra_tributaria, '') IN ('', 'BR_JCP_LEI_9249_15') "
-            "AND SUBSTR(COALESCE(data_pagamento, data_com, data_ex, ''), 1, 10) >= '2026-01-01'")
+            "AND SUBSTR(MIN(COALESCE(data_pagamento, data_com, data_ex, ''), COALESCE(data_com, data_pagamento, data_ex, '')), 1, 10) >= '2026-01-01'")
+        # e o contrário: JCP creditado até 2025 e pago em 2026 que a regra anterior passou para 17,5% volta aos 15%
+        conn.execute(
+            "UPDATE proventos SET aliquota_ir_pct = 15.0, regra_tributaria = 'BR_JCP_LEI_9249_15', "
+            "imposto_retido = ROUND(COALESCE(valor_bruto, 0) * 0.15, 4), valor_liquido = ROUND(COALESCE(valor_bruto, 0) * 0.85, 4) "
+            "WHERE tipo_evento = 'jcp' AND regra_tributaria = 'BR_JCP_LC_224_17_5' "
+            "AND COALESCE(data_com, '') != '' AND SUBSTR(data_com, 1, 10) < '2026-01-01'")
         rows = [dict(r) for r in conn.execute(
             "SELECT id, ticker, data_pagamento, data_com, valor_bruto, valor_por_ativo, quantidade_elegivel, aliquota_ir_pct, regra_tributaria "
             "FROM proventos WHERE tipo_evento = 'dividendo' AND status != 'CANCELADO' AND UPPER(COALESCE(moeda, 'BRL')) = 'BRL' "

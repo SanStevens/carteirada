@@ -10,7 +10,10 @@ Regras:
   do papel naquele dia (o livro guarda "1 virou N", que é o que a conta da data com precisa).
 - Importar o mesmo arquivo duas vezes não duplica nada: o que já está no livro (mesmo papel, dia, tipo e
   quantidade) é pulado, respeitando quantas vezes aparece (duas compras iguais no mesmo dia são reais).
-- Linha que não é ação/FII/ETF (Tesouro, CDB, direitos de subscrição, empréstimo de ações, transferência entre
+- Subscrição: o recibo entra como compra do papel definitivo pelo preço da subscrição (ITSA9 → ITSA3, XPML13 →
+  XPML11); o direito (final 1, 2 ou 12) vendido é lucro com custo zero. Incorporação e troca de código (as duas pontas
+  no mesmo dia) passam o custo do papel velho para o novo, sem venda.
+- Linha que não é ação/FII/ETF (Tesouro, CDB, empréstimo de ações, transferência entre
   corretoras) é contada e listada como ignorada, nunca some sem aviso.
 - A carteira (tabela de ativos) não é alterada: o resultado mostra onde a posição do extrato difere dela.
 
@@ -133,9 +136,10 @@ def _ticker(v) -> str | None:
         t = t[:-1]  # mercado fracionário: é o mesmo papel
     if not TICKER_RE.match(t):
         return None
-    if t[4:6] in ("12", "13", "14", "15") and len(t) == 6:
-        return None  # direitos e recibos de subscrição: não são a ação ainda
-    return t
+    import regras_ir
+    # recibo de subscrição é o papel subscrito, pelo preço da subscrição: entra (e sai, se vendido) no código definitivo.
+    # Direito de subscrição (final 1, 2 ou 12) fica com o próprio código: vendido, é lucro inteiro (custo zero).
+    return regras_ir.base_do_recibo(t) or t
 
 
 # ---------------------------------------------------------------- interpretação
@@ -184,6 +188,8 @@ def interpretar(linhas: list[list]) -> dict:
     get = lambda ln, *nomes: next((ln[cols[n]] for n in nomes if n in cols and cols[n] < len(ln)), "")  # noqa: E731
     movs, ignoradas, eventos = [], {}, []
     leiloes: list[dict] = []
+    conversoes: list[dict] = []
+    proventos: list[dict] = []
     cal = _calendario() if formato == "movimentacao" else []
 
     def ignorar(motivo: str):
@@ -246,20 +252,56 @@ def interpretar(linhas: list[list]) -> dict:
             if not valor and q and px:
                 valor = q * px
             leiloes.append({"ticker": tk, "data": dia, "quantidade": q or 0.0, "valor": valor or 0.0})
+        elif mov.startswith("recibo de subscricao") and credito:
+            # subscrição exercida: o recibo (já no código definitivo) entra como compra pelo preço da subscrição. As linhas
+            # de "Atualização" (recibo → papel) e de exercício do direito não mudam nada e são ignoradas
+            if not q:
+                ignorar("recibo sem quantidade")
+                continue
+            valor = _num(get(ln, "valor da operacao", "valor"))
+            preco = px or (valor / q if valor else 0.0)
+            movs.append({"ticker": tk, "data": dia, "tipo": "compra", "quantidade": q, "preco": preco or 0.0,
+                         "origem": "B3 movimentação (subscrição)" if preco else "B3 movimentação (subscrição sem preço: informe o preço pago)",
+                         "instituicao": _corretora(get(ln, "instituicao"))})
+        elif (mov.startswith("incorporacao") or mov.startswith("atualizacao")) and q:
+            # incorporação ou troca de código: sai um papel e entra outro no mesmo dia; o custo passa de um para o outro
+            conversoes.append({"ticker": tk, "data": dia, "tipo": "incorporacao_entrada" if credito else "incorporacao_saida",
+                               "quantidade": q, "preco": 0.0, "origem": f"B3 movimentação ({'incorporação' if mov.startswith('incorporacao') else 'atualização'})",
+                               "instituicao": _corretora(get(ln, "instituicao"))})
         elif mov.startswith("resgate") and q and not credito:
             movs.append({"ticker": tk, "data": dia, "tipo": "venda", "quantidade": q, "preco": px or 0.0, "origem": "B3 movimentação (resgate)"})
-        elif any(mov.startswith(p) for p in ("dividendo", "juros sobre capital", "rendimento", "leilao de fracao",
-                                             "amortizacao", "restituicao")):
-            ignorar("provento em dinheiro (a renda é calculada pela memória da bolsa)")
+        elif credito and any(mov.startswith(p) for p in ("dividendo", "juros sobre capital", "rendimento")):
+            # o que de fato caiu na conta: vira a referência dos proventos na declaração (a memória da bolsa é estimativa)
+            valor = _num(get(ln, "valor da operacao", "valor"))
+            if valor:
+                proventos.append({"ticker": tk, "data": dia, "tipo": "jcp" if mov.startswith("juros") else "rendimento" if mov.startswith("rendimento") else "dividendo",
+                                  "quantidade": q or 0.0, "valor_unitario": px or 0.0, "valor": valor, "instituicao": _corretora(get(ln, "instituicao"))})
+            else:
+                ignorar("provento sem valor")
+        elif any(mov.startswith(p) for p in ("leilao de fracao", "amortizacao", "restituicao")):
+            ignorar("capital devolvido (amortização e restituição entram pela memória da bolsa)")
         else:
             ignorar(f"movimentação {mov or '?'}")
+    # conversão só vale com as duas pontas no mesmo dia (sai um papel, entra outro); a ponta solta não muda nada
+    for dia in sorted({c["data"] for c in conversoes}):
+        do_dia = [c for c in conversoes if c["data"] == dia]
+        sai = [c for c in do_dia if c["tipo"] == "incorporacao_saida"]
+        entra = [c for c in do_dia if c["tipo"] == "incorporacao_entrada"]
+        mesmo = {c["ticker"] for c in sai} == {c["ticker"] for c in entra} and \
+            all(abs(sum(x["quantidade"] for x in sai if x["ticker"] == t) - sum(x["quantidade"] for x in entra if x["ticker"] == t)) < 1e-9
+                for t in {c["ticker"] for c in sai})
+        if sai and entra and not mesmo:
+            movs.extend(sai + entra)
+        else:
+            for c in do_dia:
+                ignorar("conversão sem as duas pontas no mesmo dia" if not (sai and entra) else "atualização do recibo para o papel (já contado na subscrição)")
     sobrando = _precificar_fracoes(movs, leiloes)
-    return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas, "leiloes": sobrando}
+    return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas, "leiloes": sobrando, "proventos": proventos}
 
 
 def _corretora(v) -> str:
-    """Nome da corretora como a B3 escreve, sem variação de maiúscula e espaço (é a chave do day trade)."""
-    return " ".join(str(v or "").upper().split())
+    import regras_ir
+    return regras_ir.nome_corretora(v)
 
 
 def _prazo_liquidacao(dia_liquidacao: str) -> int:
@@ -301,15 +343,8 @@ def _posicao(movs: list[dict], ate: str) -> float:
     for m in sorted(movs, key=lambda m: (m["data"], m["tipo"] not in ("desdobramento", "grupamento"))):
         if m["data"] > ate:
             break
-        t, x = m["tipo"], m["quantidade"]
-        if t in ("compra", "bonificacao"):
-            q += x
-        elif t == "venda":
-            q = max(0.0, q - x)
-        elif t == "desdobramento":
-            q *= x
-        elif t == "grupamento":
-            q /= x
+        import livro
+        q = livro.aplicar(q, m["tipo"], m["quantidade"], piso_zero=True)
     return q
 
 
@@ -341,6 +376,18 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
         r = interpretar(linhas)
     except (ValueError, zipfile.BadZipFile, ET.ParseError) as e:
         return {"ok": False, "erro": str(e)}
+    proventos_gravados = 0
+    with conectar(db_path) as conn:
+        if r.get("proventos"):
+            conn.execute("""CREATE TABLE IF NOT EXISTS proventos_extrato (
+                                ticker TEXT NOT NULL, data TEXT NOT NULL, tipo TEXT NOT NULL, quantidade REAL DEFAULT 0,
+                                valor_unitario REAL DEFAULT 0, valor REAL NOT NULL, instituicao TEXT DEFAULT '', importado_em TEXT NOT NULL,
+                                PRIMARY KEY (ticker, data, tipo, instituicao, quantidade, valor))""")
+        for p in r.get("proventos") or []:   # mesma linha de novo (outro arquivo do mesmo período) não duplica
+            cur = conn.execute("INSERT OR IGNORE INTO proventos_extrato (ticker, data, tipo, quantidade, valor_unitario, valor, instituicao, importado_em) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (p["ticker"], p["data"], p["tipo"], p["quantidade"], p["valor_unitario"],
+                                                                 round(p["valor"], 2), p["instituicao"], agora_iso()))
+            proventos_gravados += cur.rowcount
     with conectar(db_path) as conn:
         existentes: dict[str, list[dict]] = {}
         contagem: dict[tuple, int] = {}
@@ -433,7 +480,7 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
         import lancamentos
         with conectar(db_path) as conn:
             primeira = {row[0]: row[1] for row in conn.execute(
-                "SELECT ticker, MIN(data) FROM movimentacoes WHERE tipo IN ('compra', 'bonificacao') GROUP BY ticker")}
+                "SELECT ticker, MIN(data) FROM movimentacoes WHERE tipo IN ('compra', 'bonificacao', 'incorporacao_entrada') GROUP BY ticker")}
         for tk, d0 in sorted(tapa_buraco.items()):
             if d0 < primeira.get(tk, "9999"):
                 rr = lancamentos.registrar_inicial(tk, d0, db_path=db_path)
@@ -457,16 +504,22 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
     for tk in afetados:
         q_livro = round(float((hoje_livro.get(tk) or {}).get("qtd") or 0.0) if hoje_livro is not None else _posicao(livro.get(tk, []), hoje), 4)
         q_cart = carteira.get(tk)
+        import regras_ir
+        if regras_ir.eh_direito_de_subscricao(tk) and q_livro <= 1e-9 and not q_cart:
+            continue   # direito recebido e vendido: não é posição da carteira
         if q_cart is None or abs(q_cart - q_livro) > 1e-6:
             divergencias.append({"ticker": tk, "extrato": q_livro, "carteira": q_cart})
     try:
-        from dividendos import recalcular_elegibilidade_proventos
+        from dividendos import aplicar_extrato_nos_proventos, recalcular_elegibilidade_proventos
         for tk in {m["ticker"] for m in gravar}:
             recalcular_elegibilidade_proventos(tk, db_path=db_path)
+        if proventos_gravados:
+            aplicar_extrato_nos_proventos(db_path)
     except Exception:
         pass
     return {
         "ok": True, "formato": r["formato"], "importadas": len(gravar), "repetidas": repetidas, "precos_corrigidos": precos_corrigidos,
+        "proventos_do_extrato": proventos_gravados,
         "posicao_digitada_substituida": sorted(tapa_buraco), "posicao_digitada_mantida": refeitas,
         "ignoradas": [{"motivo": k, "linhas": v} for k, v in sorted(r["ignoradas"].items(), key=lambda x: -x[1])],
         "problemas": problemas, "divergencias": divergencias, "ativos": afetados,

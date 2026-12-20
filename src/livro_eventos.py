@@ -20,7 +20,7 @@ from datetime import date
 
 TIPOS = ("grupamento", "desdobramento", "bonificacao")
 JANELA_DIAS = 10   # evento do livro até 10 dias da data ex conta como o mesmo
-ORDEM = {"grupamento": 0, "desdobramento": 0, "bonificacao": 0, "compra": 1, "venda": 1}
+ORDEM = {"grupamento": 0, "desdobramento": 0, "bonificacao": 0, "incorporacao_saida": 0, "incorporacao_entrada": 0, "compra": 1, "venda": 1}
 
 
 def _iso(d) -> str:
@@ -186,16 +186,8 @@ def _completar_quantidade(movs: list[dict], eventos: list[dict] | None = None, p
         tk = m["ticker"].upper()
         q = qtd.get(tk, 0.0)
         if k == "m":
-            x = float(m.get("quantidade") or 0)
-            if m["tipo"] in ("compra", "bonificacao"):
-                q += x
-            elif m["tipo"] == "venda":
-                q -= x
-            elif m["tipo"] == "desdobramento" and x > 0:
-                q *= x
-            elif m["tipo"] == "grupamento" and x > 0:
-                q /= x
-            qtd[tk] = q
+            import livro
+            qtd[tk] = livro.aplicar(q, m["tipo"], m.get("quantidade"))
             continue
         if q <= 1e-9:
             continue

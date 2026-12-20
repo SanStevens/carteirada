@@ -3837,3 +3837,16 @@ body.bv-sinc .bv .bv-palco, body.bv-sinc .bv .bv-fundo { display: none; }
 @media (max-width: 767px) { .sync-chip { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); } }
 /* tela estreita: a legenda do gráfico quebra em linhas (a frase longa de cobertura espremia "Patrimônio atual" numa coluna) */
 @media (max-width: 767px) { .foot-legend { flex-wrap: wrap; row-gap: 4px; } .foot-legend span { min-width: 0; } }
+
+/* corretora na lista de Compras e vendas: separa o day trade */
+.mov-corretora { max-width: 220px; }
+.mov-corretora .link-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--text); font-weight: 400; font-size: 12px; padding: 0; }
+.mov-corretora .link-btn:hover { color: var(--amber); text-decoration: none; }
+.mov-corretora .link-btn.mov-informar { color: var(--amber); font-weight: 600; }
+.mov-corretora-in { width: 100%; min-width: 140px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--accent); background: var(--surface-2); color: inherit; font: inherit; font-size: 13px; }
+.mov-custos .link-btn { color: var(--text); font-size: 12px; font-weight: 400; padding: 0; }
+.mov-custos .link-btn.mov-vazio { color: var(--muted); }
+.mov-custos .link-btn:hover { color: var(--amber); text-decoration: none; }
+.mov-custos .mov-corretora-in { min-width: 90px; text-align: right; }
+.ir-origem.ir-conferido { color: var(--amber); }
+.mov-dica { margin: 0 0 12px; padding: 10px 14px; border-left: 2px solid var(--amber); color: var(--text); font-size: 13px; line-height: 1.5; }
