@@ -322,8 +322,9 @@ def _classificar(conn, ticker: str) -> tuple[str, str, str]:
         except Exception:
             ident = {}
         nome, classe, setor = ident.get("companhia") or ticker, ident.get("classe") or "acao_br", ident.get("setor_nome") or "Geral"
-    classe = {"fiagro": "fii", "fi_infra": "fii", "bdr": "exterior"}.get(classe, classe)
-    if classe not in ("acao_br", "fii", "exterior", "cripto"):
+    from classes_carteira import classe_da_carteira
+    classe = classe_da_carteira(classe)
+    if classe == "renda_fixa":   # renda fixa tem cadastro próprio (indexador e taxa); compra na bolsa nunca cai nela
         classe = "acao_br"
     return nome, classe, setor
 

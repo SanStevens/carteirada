@@ -16,6 +16,7 @@ from db import conectar
 from lobos import consolidar_carteira
 from renda_fixa import simular_choque_juros_rf, dias_uteis_entre
 from sensibilidade import estimar_sensibilidade_ativo
+from classes_carteira import classe_de_risco
 
 # Ano aproximado de existencia da classe/ativo para evitar anacronismo historico
 ANO_EXISTENCIA_CLASSE = {
@@ -620,13 +621,15 @@ def _avaliar_ativo_na_crise(ativo: dict, crise: dict, db_path: str | None = None
     """Aplica hierarquia completa (Níveis A, B, C, D) sem inventar retornos anacrônicos."""
     ano_crise = crise["ano_num"]
     cls = ativo["classe"]
+    # ETF responde à crise como o que ele carrega (IVVB11 = S&P, BOVA11 = Ibovespa); a época vale pelo índice, como no exterior
+    cls_risco = classe_de_risco(ativo)
     tk = ativo["ticker"].upper()
     sid = ativo.get("setor_id") or "outros"
     val = float(ativo.get("valor_atual") or 0.0)
     moeda = (ativo.get("moeda") or ativo.get("moeda_canonica") or "BRL").upper()
 
     # 0) Verifica anacronismo (ex: Bitcoin em 2008 ou 1929; FIIs em 1973)
-    ano_min = ANO_EXISTENCIA_CLASSE.get(cls, 1990)
+    ano_min = ANO_EXISTENCIA_CLASSE.get(cls_risco, 1990)
     if ano_crise < ano_min:
         return {
             "ticker": tk,
@@ -702,8 +705,8 @@ def _avaliar_ativo_na_crise(ativo: dict, crise: dict, db_path: str | None = None
         }
 
     # 5) Nivel B (classe generica) se nao havia OLS calibrado
-    if cls in choques_can:
-        f = float(choques_can[cls])
+    if cls_risco in choques_can:
+        f = float(choques_can[cls_risco])
         return {
             "ticker": tk,
             "nivel": "B",

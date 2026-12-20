@@ -870,6 +870,9 @@ class Handler(BaseHTTPRequestHandler):
                     finally:
                         vivo.envelhecer()   # preço, fundamentos e histórico do ativo novo chegaram: as telas refazem a conta
                 threading.Thread(target=_bg, daemon=True).start()
+            elif "TESOURO" in f"{ticker} {nome}".upper() and os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
+                # Tesouro novo: busca o preço de resgate já (só baixa se a base ainda não tem o dia de hoje)
+                threading.Thread(target=lambda: ROTINAS.executar_processo("tesouro"), daemon=True).start()
             return self._send_json({"ok": True, "aviso": aviso_data})
         if p == "/api/ativos/editar":
             # corrige uma posição que já existe: quantidade, preço médio e, na renda fixa, indexador, taxa e datas

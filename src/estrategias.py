@@ -10,6 +10,7 @@ Fórmula documentada de aderência:
 Critérios sem dados suficientes ficam em `indisponiveis` e nunca distorcem a pontuação.
 """
 from lobos import consolidar_carteira
+from classes_carteira import classe_de_risco
 from demonstracoes import carregar_demonstracao
 
 
@@ -362,7 +363,11 @@ def identificar_estrategia_carteira(db_path: str | None = None) -> dict:
             "ranking": [],
         }
 
-    classes_pct = {c["classe"]: c["peso_pct"] for c in cart["markowitz"]["classes"]}
+    # pelo risco que cada papel carrega: ETF de S&P conta como exterior, ETF de IMA-B como renda fixa
+    classes_pct: dict[str, float] = {}
+    for it in itens:
+        cr = classe_de_risco(it)
+        classes_pct[cr] = classes_pct.get(cr, 0.0) + float(it.get("peso_pct") or 0.0)
     rv_pct = classes_pct.get("acao_br", 0.0) + classes_pct.get("fii", 0.0) + classes_pct.get("cripto", 0.0)
     rf_pct = classes_pct.get("renda_fixa", 0.0)
     ext_pct = classes_pct.get("exterior", 0.0)
@@ -816,7 +821,7 @@ def _alocar_por_baldes(estrategia_id: str, universo: list[dict], baldes_alvo: di
 
 def _exec_all_weather(universo: list[dict], params: dict) -> dict:
     def _clf(a: dict) -> str:
-        c = (a.get("classe") or "").lower()
+        c = classe_de_risco(a)   # ETF entra no balde do que ele carrega
         rft = (a.get("rf_tipo") or "").lower()
         if c in ("acao_br", "fii"):
             return "acoes"
@@ -834,7 +839,7 @@ def _exec_all_weather(universo: list[dict], params: dict) -> dict:
 
 def _exec_permanent_portfolio(universo: list[dict], params: dict) -> dict:
     def _clf(a: dict) -> str:
-        c = (a.get("classe") or "").lower()
+        c = classe_de_risco(a)   # ETF entra no balde do que ele carrega
         rft = (a.get("rf_tipo") or "").lower()
         if c in ("acao_br", "fii"):
             return "acoes"
@@ -854,7 +859,7 @@ def _exec_barbell_taleb(universo: list[dict], params: dict) -> dict:
     peso_seguro = float(params.get("peso_seguro", 0.80))
     peso_convexo = max(0.05, 1.0 - peso_seguro)
     def _clf(a: dict) -> str:
-        c = (a.get("classe") or "").lower()
+        c = classe_de_risco(a)   # ETF entra no balde do que ele carrega
         if c == "renda_fixa":
             return "seguro"
         if c in ("cripto", "acao_br", "exterior"):
@@ -869,7 +874,7 @@ def _exec_barbell_taleb(universo: list[dict], params: dict) -> dict:
 
 def _exec_carteira_60_40(universo: list[dict], params: dict) -> dict:
     def _clf(a: dict) -> str:
-        c = (a.get("classe") or "").lower()
+        c = classe_de_risco(a)   # ETF entra no balde do que ele carrega
         if c in ("acao_br", "exterior", "fii"):
             return "rv"
         if c == "renda_fixa":

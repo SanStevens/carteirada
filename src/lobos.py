@@ -6,12 +6,15 @@ from renda_fixa import avaliar_renda_fixa
 from quant import concentracao_multidimensional, markowitz_carteira, retornos_simples
 from dados import carregar_serie_precos, registrar_snapshot_patrimonio
 from lobos_v2 import filosofias_qualitativas
+from classes_carteira import classe_de_risco
+from tesouro import eh_tesouro, valor_a_mercado
 
 CLASSES_ROTULO = {
     "acao_br": "Ações Brasil",
     "fii": "FIIs / Fiagros",
     "renda_fixa": "Renda Fixa",
     "exterior": "Exterior / Dólar",
+    "etf": "ETFs",
     "cripto": "Cripto",
 }
 
@@ -22,6 +25,24 @@ def _tem_extrato(db_path=None) -> bool:
             return c.execute("SELECT 1 FROM movimentacoes LIMIT 1").fetchone() is not None
     except Exception:
         return False
+
+
+def _tranches_rf(ativo: dict, aplicado: float, db_path=None) -> list[tuple[str, float]]:
+    """Dinheiro da aplicação por data: [(data, +R$)] na aplicação e nos aportes, [(data, -R$)] nos resgates.
+    O valor aplicado de hoje já soma os aportes e desconta os resgates; a aplicação inicial é o que sobra deles."""
+    tk = str(ativo.get("ticker") or "").upper()
+    try:
+        with conectar(db_path) as c:
+            if c.execute("SELECT COUNT(*) FROM ativos WHERE classe = 'renda_fixa' AND UPPER(ticker) = ?", (tk,)).fetchone()[0] != 1:
+                movs = []   # duas aplicações com o mesmo código: não dá para saber de qual é cada aporte
+            else:
+                movs = c.execute("SELECT data, tipo, COALESCE(NULLIF(valor_total, 0), quantidade * preco_unitario) AS v FROM movimentacoes "
+                                 "WHERE UPPER(ticker) = ? AND tipo IN ('aporte', 'resgate') ORDER BY data, id", (tk,)).fetchall()
+    except Exception:
+        movs = []
+    extra = [(m["data"], float(m["v"] or 0) * (1 if m["tipo"] == "aporte" else -1)) for m in movs if float(m["v"] or 0) > 0]
+    inicial = aplicado - sum(v for _, v in extra)
+    return [(str(ativo.get("data_aplicacao") or ""), inicial)] + extra if inicial > 0.005 else extra or [(str(ativo.get("data_aplicacao") or ""), aplicado)]
 
 
 def carregar_macro_dict(db_path: str | None = None) -> dict:
@@ -75,13 +96,37 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
                 frequencia_cupom=int(d.get("frequencia_cupom") or 0),
                 db_path=db_path,
             )
+            tranches = _tranches_rf(d, investido, db_path)
+            if len(tranches) > 1:
+                # cada aporte rende na curva desde o dia em que entrou; resgate tira o que aquele dinheiro valeria hoje
+                curva = 0.0
+                for dia, v in tranches:
+                    curva += (1 if v > 0 else -1) * avaliar_renda_fixa(
+                        capital_investido=abs(v), indexador=d.get("indexador") or "PRE", taxa_anual=float(d.get("taxa_anual") or 0),
+                        selic_aa=selic, ipca_12m=ipca, data_aplicacao=dia, db_path=db_path)["valor_curva"]
+                rf["valor_curva"] = round(max(curva, 0.0), 2)
+                rf["rendimento_curva_rs"] = round(rf["valor_curva"] - investido, 2)
+                rf["rendimento_curva_pct"] = round((rf["valor_curva"] / investido - 1) * 100, 2) if investido > 0 else 0.0
             valor_atual = rf["valor_curva"]
+            d["origem_preco"] = f"Curva RF ({rf['indexador']} · {rf['status']})"
+            d["status_preco"] = rf["status"]
+            if eh_tesouro(d):
+                # Tesouro Direto: o patrimônio usa o preço de resgate de hoje (o dinheiro que existe se vender);
+                # a curva continua no detalhe, para quem vai levar até o vencimento
+                try:
+                    mm = valor_a_mercado(d, tranches, db_path=db_path)
+                except Exception as e:
+                    mm = {"motivo": f"Preço do Tesouro indisponível ({e.__class__.__name__})."}
+                rf["mercado"] = mm
+                if mm.get("valor_mercado") is not None:
+                    valor_atual = mm["valor_mercado"]
+                    rf["diferenca_mercado_curva_rs"] = round(valor_atual - rf["valor_curva"], 2)
+                    d["origem_preco"] = f"Tesouro Direto · preço de resgate de {mm['data_preco'][8:10]}/{mm['data_preco'][5:7]}"
+                    d["status_preco"] = "OBSERVADO"
             preco_usado = (valor_atual / qtd) if qtd > 0 else valor_atual
             d["taxa_estimada_aa"] = rf["taxa_efetiva_aa"]
             d["preco_referencia"] = round(preco_usado, 2)
-            d["origem_preco"] = f"Curva RF ({rf['indexador']} · {rf['status']})"
             d["renda_fixa_detalhe"] = rf
-            d["status_preco"] = rf["status"]
         else:
             moeda = (d.get("moeda") or d.get("moeda_canonica") or "BRL").upper()
             mult = usd_brl if moeda == "USD" else 1.0
@@ -110,6 +155,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
         d["lucro_rs"] = round(lucro_rs, 2)
         d["lucro_pct"] = round(lucro_pct, 2)
         d["classe_rotulo"] = CLASSES_ROTULO.get(d["classe"], d["classe"])
+        d["classe_risco"] = classe_de_risco(d)   # ETF conta pelo que carrega: bolsa, dólar, renda fixa ou cripto
 
         total_atual += valor_atual
         total_investido += investido
@@ -146,9 +192,14 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
             alertas.append(
                 f"Exposição combinada no mesmo emissor ({', '.join(grp['tickers'])}): {grp['peso_pct']:.1f}% da carteira."
             )
-    rv_pct = sum(c["peso_pct"] for c in classes_lista if c["classe"] in ("acao_br", "fii", "cripto"))
-    rf_pct = sum(c["peso_pct"] for c in classes_lista if c["classe"] == "renda_fixa")
-    ext_pct = sum(c["peso_pct"] for c in classes_lista if c["classe"] == "exterior")
+    # exposição pelo risco que cada papel carrega (ETF de S&P é dólar, ETF de IMA-B é renda fixa), não pela classe da meta
+    exposicao = {"renda_variavel": 0.0, "renda_fixa": 0.0, "exterior": 0.0}
+    for it in itens:
+        cr = it["classe_risco"]
+        chave = "renda_fixa" if cr == "renda_fixa" else ("exterior" if cr == "exterior" else "renda_variavel")
+        exposicao[chave] += it["valor_atual"]
+    pct = lambda v: (v / total_atual * 100.0) if total_atual > 0 else 0.0
+    rv_pct, rf_pct, ext_pct = pct(exposicao["renda_variavel"]), pct(exposicao["renda_fixa"]), pct(exposicao["exterior"])
 
     if ext_pct < 5 and total_atual > 0:
         alertas.append("Quase sem proteção em dólar/exterior (< 5% da carteira).")
@@ -198,6 +249,7 @@ def consolidar_carteira(db_path: str | None = None, salvar_snapshot: bool = Fals
             "maior_ativo": maior_ativo["ticker"] if maior_ativo else None,
             "maior_peso_pct": maior_ativo["peso_pct"] if maior_ativo else 0.0,
             "classes": classes_lista,
+            "exposicao": {k: round(v, 2) for k, v in exposicao.items()},
             "alertas": alertas,
             "media_variancia": mk_real,
         },

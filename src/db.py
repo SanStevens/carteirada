@@ -879,7 +879,7 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
                     ("ITUB4", "Itaú Unibanco PN", "acao_br", "Bancos", 120, 34.00, "", 0.0, 1, now, "2025-06-02", ""),
                     ("WEGE3", "WEG ON", "acao_br", "Indústria e Exportação", 60, 44.00, "", 0.0, 1, now, "2025-06-02", ""),
                     ("VGIA11", "Valora CRA Fiagro", "fii", "Fiagro / Crédito", 300, 8.20, "", 0.0, 1, now, "2025-06-02", ""),
-                    ("IVVB11", "S&P 500 BRL (ETF)", "exterior", "Exterior / Dólar", 15, 340.00, "", 0.0, 1, now, "2025-06-02", ""),
+                    ("IVVB11", "S&P 500 BRL (ETF)", "etf", "Exterior / Dólar", 15, 340.00, "", 0.0, 1, now, "2025-06-02", ""),
                     ("TESOURO-SELIC", "Tesouro Selic 2029", "renda_fixa", "Renda Fixa Pós", 1, 15000.00, "SELIC", 0.10, 1, now, "2025-06-02", "2029-03-01"),
                     ("TESOURO-IPCA", "Tesouro IPCA+ 2035", "renda_fixa", "Renda Fixa Inflação", 1, 8000.00, "IPCA", 6.50, 1, now, "2025-06-02", "2035-05-15"),
                 ]
@@ -892,6 +892,11 @@ def init_db(db_path: str | None = None, popular_exemplos: bool = True) -> None:
                     """,
                     exemplos,
                 )
+    try:   # ETF ganhou classe própria: o que entrou como Ação ou "Exterior / ETFs" passa para ETFs, uma vez por banco
+        from classes_carteira import reclassificar_etfs
+        reclassificar_etfs(db_path)
+    except Exception:
+        pass
 
 
 def get_config(chave: str, default: str = "", db_path: str | None = None) -> str:

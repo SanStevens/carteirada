@@ -28,6 +28,7 @@ FREQUENCIAS_PADRAO_SEG = {
     "fundamentos": 3600 * 6,    # 6 horas (inclui CVM DFP)
     "historicos": 3600 * 12,    # 12 horas (politica incremental)
     "opcoes": 3600,             # 1 hora: cadeia de opções e posição em aberto da B3 (busca só o pregão que falta)
+    "tesouro": 3600 * 3,        # 3 horas: preço de resgate do Tesouro Direto (só baixa se o arquivo mudou e se há Tesouro na carteira)
     "balancos_cvm": 3600 * 12,  # 12 horas: DFP + ITR oficiais de todas as listadas (só relê se a CVM mudou o arquivo)
 }
 
@@ -375,6 +376,12 @@ class GerenciadorRotinas:
             from radar_inteligente import processar_descobertas_radar
             from alertas import avaliar_alertas
             res_m = sincronizar_memoria_mercado()
+            if res_m.get("ok"):
+                try:   # instalação nova: com o catálogo na mão, o ETF que entrou como Ação ganha a classe ETFs
+                    from classes_carteira import reclassificar_etfs
+                    reclassificar_etfs()
+                except Exception:
+                    pass
             res_h = expandir_historico_mercado_lote(lote=8) if res_m.get("ok") else {}
             res_r = processar_descobertas_radar() if res_m.get("ok") else {}
             res_a = avaliar_alertas() if res_m.get("ok") else {}
@@ -391,6 +398,9 @@ class GerenciadorRotinas:
         if nome == "balancos_cvm":
             from demonstracoes import sincronizar_balancos_mercado
             return sincronizar_balancos_mercado()
+        if nome == "tesouro":
+            from tesouro import sincronizar as sincronizar_tesouro
+            return sincronizar_tesouro()
         if nome == "proventos":
             from dividendos import sincronizar_proventos_de_eventos
             return {"proventos_sincronizados": sincronizar_proventos_de_eventos()}
@@ -426,6 +436,7 @@ class GerenciadorRotinas:
         # opções: logo depois de abrir (busca só o pregão que falta). Antes a primeira busca era 1 hora depois, e quem
         # abria a tela de Opções numa instalação nova ficava esperando o download de 5 pregões dentro do clique.
         proximos["opcoes"] = time.time() + 20
+        proximos["tesouro"] = time.time() + 30   # o patrimônio com Tesouro a mercado logo na abertura
         while not self._stop.is_set():
             agora = time.time()
             for nome, prox in list(proximos.items()):

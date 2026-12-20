@@ -541,6 +541,7 @@ def montar_carteira_do_livro(db_path: str | None = None) -> dict:
 
     Tira os ativos de exemplo; renda fixa e ativos cadastrados à mão que não estão no livro ficam como estão.
     Ação explícita do usuário (botão), nunca automática: a carteira cadastrada é dele."""
+    from classes_carteira import classe_da_carteira
     import imposto
     from identidade import identificar_ativo
     movs = imposto._movimentos_completos()
@@ -572,10 +573,7 @@ def montar_carteira_do_livro(db_path: str | None = None) -> dict:
                 except Exception:
                     ident = {}
                 nome, classe, setor = ident.get("companhia") or tk, ident.get("classe") or "acao_br", ident.get("setor_nome") or "Geral"
-            # classes da carteira: as mesmas do cadastro (Ação Brasil, FII/Fiagro, Exterior/ETF Dólar)
-            classe = {"fiagro": "fii", "fi_infra": "fii", "bdr": "exterior"}.get(classe, classe)
-            if classe not in ("acao_br", "fii", "exterior", "cripto", "renda_fixa"):
-                classe = "acao_br"   # ETF de bolsa brasileira e unit: renda variável Brasil
+            classe = classe_da_carteira(classe)   # a mesma regra do lançamento manual (ETF tem classe própria)
             conn.execute("INSERT INTO ativos (ticker, nome, classe, setor, quantidade, preco_medio, exemplo, criado_em) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
                          (tk, nome, classe, setor, p["qtd"], pm, agora))
     try:

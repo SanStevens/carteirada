@@ -2593,6 +2593,7 @@ tr.ca-editavel:hover > td { background: var(--tinta-ambar); }
 .ci-comprar { display: inline-block; padding: 4px 12px; border-radius: 999px; background: var(--tinta-pos); color: var(--up); font-weight: 600; }
 .ci-acima { color: var(--text-2); }
 .ci-ok { color: var(--up); }
+.ci-aviso { margin: 0 0 12px; padding: 10px 14px; border-left: 2px solid var(--amber); color: var(--text); font-size: 13px; line-height: 1.5; }
 .ci-exemplos { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
 .ci-exemplos span { flex: 1 1 100%; text-align: center; }
 .ci-exemplos .pill-btn { height: var(--ctl); }

@@ -319,7 +319,10 @@ function renderBarsChart(itens) {
 
 function renderStackedCards(markowitz) {
   const byClass = Object.fromEntries((markowitz.classes || []).map((c) => [c.classe, c.valor]));
-  const rv = (byClass.acao_br || 0) + (byClass.fii || 0) + (byClass.cripto || 0);
+  // camadas pelo risco que cada papel carrega: ETF de S&P soma no exterior, ETF de IMA-B na renda fixa
+  const ex = markowitz.exposicao;
+  if (ex) { byClass.renda_fixa = ex.renda_fixa; byClass.exterior = ex.exterior; }
+  const rv = ex ? ex.renda_variavel : (byClass.acao_br || 0) + (byClass.fii || 0) + (byClass.cripto || 0);
   document.getElementById("stack-rf").textContent = fmtBRL(byClass.renda_fixa || 0);
   document.getElementById("stack-ext").textContent = fmtBRL(byClass.exterior || 0);
   document.getElementById("stack-rv").textContent = fmtBRL(rv);
@@ -2055,7 +2058,7 @@ async function simularBolaDeNeve(primeira) {
   if (!f || !box) return;
   if (primeira && !f.dataset.ajustado) {
     // ponto de partida: a parte da carteira que paga proventos e quanto ela rendeu em 12 meses
-    const base = itensCarteira().filter((i) => ["acao_br", "fii", "exterior"].includes(i.classe)).reduce((t, i) => t + (i.valor_atual || 0), 0);
+    const base = itensCarteira().filter((i) => ["acao_br", "fii", "etf", "exterior"].includes(i.classe)).reduce((t, i) => t + (i.valor_atual || 0), 0);
     const renda12 = (DIV_IND.media_mensal_12m || 0) * 12;
     if (base > 0) {
       f.capital_inicial.value = Math.round(base);

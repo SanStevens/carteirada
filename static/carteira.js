@@ -49,8 +49,15 @@
 
   function precoHtml(p) {
     if (p.classe === "renda_fixa") {
+      const mm = p.rf_mercado;
+      // Tesouro: o saldo é o preço de resgate de hoje; a curva é o que ele paga se você levar até o vencimento
+      const mercado = !mm ? ""
+        : mm.valor_mercado != null
+          ? `<div class="ca-sub rf-mm" title="${e(`${mm.titulo} · ${n(mm.titulos, 4)} títulos × ${brl(mm.pu_venda)} (preço de resgate de ${dataBR(mm.data_preco)}). Valor bruto, antes do IR e da taxa da B3. Fonte: ${mm.fonte}`)}">a mercado ${brl(mm.valor_mercado)}${mm.taxa_mercado_aa != null ? ` <span class="muted">· taxa de hoje ${/IPCA/.test(mm.titulo) ? "IPCA + " : /Selic/.test(mm.titulo) ? "Selic + " : ""}${n(mm.taxa_mercado_aa)}%</span>` : ""}</div>
+             <div class="ca-sub muted">na curva ${brl(p.rf_curva)} <span class="${cls(mm.valor_mercado - p.rf_curva)}">(${mm.valor_mercado >= p.rf_curva ? "+" : "−"}${brl(Math.abs(mm.valor_mercado - p.rf_curva))})</span></div>`
+          : `<div class="ca-sub muted" title="${e(mm.motivo || "")}">a mercado: ${e(mm.motivo || "indisponível")}</div>`;
       return `${e(p.indexador || "PRE")}${p.taxa_estimada_aa ? ` <span class="muted">~${n(p.taxa_estimada_aa)}% a.a.</span>` : ""}`
-        + (p.duration != null ? `<div class="ca-sub muted">dur. ${n(p.duration)} a · ${e(p.status_rf || "")}</div>` : "");
+        + (p.duration != null ? `<div class="ca-sub muted">dur. ${n(p.duration)} a · ${e(p.status_rf || "")}</div>` : "") + mercado;
     }
     const api = p.preco_api != null ? `<div class="ca-sub muted" title="Preço da sua API configurada">${e(p.fonte_api || "Sua API")}: ${brl(p.preco_api)}</div>` : "";
     return brl(p.preco) + (p.horario_preco ? `<div class="ca-sub muted">${e(String(p.horario_preco).slice(11, 16) || p.horario_preco)}</div>` : "") + api;
@@ -103,8 +110,8 @@
     ["Equilibrada", { renda_fixa: 40, acao_br: 30, fii: 15, exterior: 15, cripto: 0 }],
     ["Mais arrojada", { renda_fixa: 15, acao_br: 45, fii: 15, exterior: 20, cripto: 5 }],
   ];
-  const ROTULOS = { acao_br: "Ações", fii: "FIIs e Fiagros", exterior: "Exterior / ETFs", cripto: "Cripto", renda_fixa: "Renda fixa" };
-  const ORDEM = ["acao_br", "fii", "exterior", "cripto", "renda_fixa"];
+  const ROTULOS = { acao_br: "Ações", fii: "FIIs e Fiagros", etf: "ETFs", exterior: "Exterior (BDR e ações lá de fora)", cripto: "Cripto", renda_fixa: "Renda fixa" };
+  const ORDEM = ["acao_br", "fii", "etf", "exterior", "cripto", "renda_fixa"];
 
   function idealHtml() {
     const al = D.alocacao || [];
@@ -124,9 +131,10 @@
     const soma = D.destaques.soma_ideal_pct;
     return `<div class="card ca-ideal-card">
       <div class="card-head-row"><div><h3>Carteira ideal</h3>
-        <p class="muted">${definido ? `Você define a fatia de cada classe; a fatia de cada ativo sai sozinha, dividida por igual dentro da classe.${soma != null && Math.abs(soma - 100) > 0.5 ? ` A soma está em ${n(soma, 1)}%: falta fechar 100%.` : ""}` : "Diga quanto quer ter em ações, FIIs, exterior, cripto e renda fixa. O Carteirada divide por ativo e mostra o que comprar para chegar lá."}</p></div>
+        <p class="muted">${definido ? `Você define a fatia de cada classe; a fatia de cada ativo sai sozinha, dividida por igual dentro da classe.${soma != null && Math.abs(soma - 100) > 0.5 ? ` A soma está em ${n(soma, 1)}%: falta fechar 100%.` : ""}` : "Diga quanto quer ter em ações, FIIs, ETFs, exterior, cripto e renda fixa. O Carteirada divide por ativo e mostra o que comprar para chegar lá."}</p></div>
         <div class="card-acoes"><button type="button" class="pill-btn ${definido ? "pill-dark" : "pill-orange"}" data-definir-ideal>${definido ? "Ajustar carteira ideal" : "Definir carteira ideal"}</button></div></div>
       <div class="ci-legenda"><span><i class="ci-atual"></i>Quanto você tem</span><span><i class="ci-marca"></i>Quanto quer ter</span></div>
+      ${(D.avisos_ideal || []).map((a) => `<p class="ci-aviso">${e(a)}</p>`).join("")}
       <div class="ci-lista">${linhas}</div>
       ${definido ? "" : `<div class="ci-exemplos"><span>Exemplos de divisão para servir de ponto de partida (não são recomendação):</span>
         ${EXEMPLOS_IDEAL.map(([nome], i) => `<button type="button" class="pill-btn pill-dark" data-definir-ideal="${i}">${nome}</button>`).join("")}</div>`}

@@ -42,7 +42,7 @@ def _get_text(url: str, timeout: int = 10) -> str:
 
 def _eh_ativo_b3(ticker: str, classe: str) -> bool:
     t = ticker.strip().upper()
-    if classe in ("acao_br", "fii"):
+    if classe in ("acao_br", "fii", "etf"):
         return True
     return classe == "exterior" and bool(re.fullmatch(r"[A-Z]{4}\d{1,2}", t))
 

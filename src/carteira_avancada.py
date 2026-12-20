@@ -18,8 +18,10 @@ from db import conectar, agora_iso
 _LENTES: dict = {}
 _LOCK = threading.Lock()
 
-ORDEM_CLASSES = ["acao_br", "fii", "exterior", "cripto", "renda_fixa"]
-ROTULO_CLASSES = {"acao_br": "Ações", "fii": "FIIs e Fiagros", "exterior": "Exterior / ETFs", "cripto": "Cripto", "renda_fixa": "Renda fixa"}
+from classes_carteira import ORDEM as ORDEM_CLASSES, ROTULO as ROTULO_CLASSES   # a mesma lista do importador e do cadastro
+
+ROTULO_EXPOSICAO_ETF = {"acao_br": "ETF de bolsa Brasil", "exterior": "ETF de exterior (dólar)", "renda_fixa": "ETF de renda fixa",
+                        "cripto": "ETF de cripto"}
 
 
 def _garantir_tabela() -> None:
@@ -45,7 +47,7 @@ PREFIXO_CLASSE = "CLASSE:"
 
 
 def definir_ideal_classes(classes: dict) -> dict:
-    """Carteira ideal por classe (ações, FIIs, exterior, cripto, renda fixa), em % do patrimônio.
+    """Carteira ideal por classe (ações, FIIs, ETFs, exterior, cripto, renda fixa), em % do patrimônio.
 
     O ideal de cada ativo sai sozinho: a fatia da classe dividida por igual entre os ativos dela.
     Classe com 0 ou vazio sai da carteira ideal. Os percentuais por papel gravados antes ficam guardados,
@@ -73,6 +75,7 @@ def definir_ideal_classes(classes: dict) -> dict:
                 c.execute("INSERT INTO alocacao_ideal (ticker, pct, atualizado_em) VALUES (?, ?, ?) "
                           "ON CONFLICT(ticker) DO UPDATE SET pct = excluded.pct, atualizado_em = excluded.atualizado_em",
                           (PREFIXO_CLASSE + cl, v, agora_iso()))
+        c.execute("DELETE FROM config WHERE chave = 'aviso_meta_exterior'")   # a pessoa revisou a carteira ideal
     return {"ok": True, "classes": limpo, "soma_ideal_pct": soma}
 
 
@@ -426,7 +429,9 @@ def visao_avancada() -> dict:
             comprar = {"sim": falta > 0.5, "falta_pct": round(falta, 2), "falta_rs": round(max(falta, 0) / 100 * total, 2)}
         preco = it.get("preco_publico") or it.get("preco_referencia")
         p = {
-            "ticker": tk, "nome": it.get("nome"), "classe": cl, "setor": it.get("setor_nome") or it.get("setor"),
+            "ticker": tk, "nome": it.get("nome"), "classe": cl,
+            # ETF: no lugar do setor (que ETF não tem), o que ele carrega
+            "setor": (ROTULO_EXPOSICAO_ETF.get(it.get("classe_risco") or "") if cl == "etf" else None) or it.get("setor_nome") or it.get("setor"),
             "quantidade": it.get("quantidade"), "preco_medio": it.get("preco_medio"), "preco": preco,
             "variacao_dia_pct": it.get("variacao_pct"), "valor": it.get("valor_atual"), "investido": it.get("investido"),
             "resultado_rs": it.get("lucro_rs"), "resultado_pct": it.get("lucro_pct"), "peso_pct": peso, "ideal_pct": ideal,
@@ -441,6 +446,9 @@ def visao_avancada() -> dict:
             "taxa_anual": it.get("taxa_anual"), "data_aplicacao": it.get("data_aplicacao"), "data_vencimento": it.get("data_vencimento"),
             "duration": (it.get("renda_fixa_detalhe") or {}).get("duration_modificada"),
             "status_rf": (it.get("renda_fixa_detalhe") or {}).get("status"),
+            # Tesouro: na curva (levando até o vencimento) e a mercado (vendendo hoje); o saldo usa o a mercado
+            "rf_curva": (it.get("renda_fixa_detalhe") or {}).get("valor_curva"),
+            "rf_mercado": (it.get("renda_fixa_detalhe") or {}).get("mercado"),
         }
         posicoes.append(p)
         c = classes.setdefault(cl, {"classe": cl, "rotulo": ROTULO_CLASSES.get(cl, it.get("classe_rotulo") or cl), "ativos": 0,
@@ -478,6 +486,11 @@ def visao_avancada() -> dict:
             "definido_por": "classe" if cl in ideal_classe else ("papel" if ideal is not None else None),
         })
     soma_ideal = round(sum(a["ideal_pct"] or 0 for a in alocacao), 2) if any(a["ideal_pct"] is not None for a in alocacao) else None
+    avisos_ideal = []
+    with conectar() as c:
+        if c.execute("SELECT 1 FROM config WHERE chave = 'aviso_meta_exterior'").fetchone() and "exterior" in ideal_classe:
+            avisos_ideal.append("Os ETFs agora têm classe própria. A sua meta de Exterior foi definida quando os ETFs ficavam "
+                                "junto com ela: confira se ela ainda diz o que você quer e dê uma fatia aos ETFs.")
 
     com_res = [p for p in posicoes if p["resultado_pct"] is not None]
     melhor = max(com_res, key=lambda p: p["resultado_pct"], default=None)
@@ -504,6 +517,7 @@ def visao_avancada() -> dict:
             "soma_ideal_pct": soma_ideal,
         },
         "alocacao": alocacao,
+        "avisos_ideal": avisos_ideal,
         "ideal_por_classe": {cl: ideal_classe.get(cl) for cl in ORDEM_CLASSES},
         "classes": lista_classes,
         "historico": hist,
