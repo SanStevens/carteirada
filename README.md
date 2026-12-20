@@ -4,7 +4,7 @@
 > **Não é recomendação de investimento.** O Carteirada organiza, calcula e mostra números para você estudar. Ele não diz o que comprar nem o que vender, e "compra" e "venda" dentro do app são anotações na sua carteira, não ordens em corretora. Leia os [Termos de uso](./TERMOS.md) e a [Política de privacidade](./PRIVACIDADE.md).
 
 > [!NOTE]
-> **Não é sistema de trader.** O Carteirada é para quem investe e acompanha a própria carteira: a cotação do dia chega com cerca de 15 minutos de atraso e nada aqui manda ordem para corretora. A aba Trader é para estudar (replay, backtest, gráfico técnico e opções), não para operar em tempo real. O imposto de day trade só aparece quando o seu extrato da B3 tem day trade. Ele não é o foco do app.
+> **Não é sistema de trader.** O Carteirada é para quem investe e acompanha a própria carteira: a cotação do dia chega com cerca de 15 minutos de atraso e nada aqui manda ordem para corretora. A aba Trader é uma representação de estudo do pregão, inspirada na antiga corbeille (replay, backtest, gráfico técnico e opções), não uma plataforma para operar em tempo real. O imposto de day trade só aparece quando o seu extrato da B3 tem day trade. Ele não é o foco do app.
 
 <div align="center">
 
@@ -95,7 +95,7 @@ O Carteirada junta num programa só o que o investidor costuma abrir em cinco ab
 - **Carteira:** posições por classe, compras e vendas, proventos recebidos e a receber, imposto e metas. O extrato da B3 (Área do Investidor) entra por planilha e a carteira é montada a partir dele.
 - **Oportunidades:** descobertas do dia e radar de dividendos.
 - **Mercado:** a B3 inteira para explorar, as pagadoras da bolsa, a lente dos lobos e as crises com os documentos da época. Cada ativo tem página própria com resumo, indicadores, resultados, dividendos, bola de neve, estratégias, lobos, crises e concorrentes.
-- **Trader:** pregão ao vivo negócio a negócio, gráfico técnico, opções, backtest e replay.
+- **Trader:** representação de estudo do pregão, inspirada na antiga corbeille (o pregão de viva-voz): negócio a negócio com o atraso da B3, gráfico técnico, opções, backtest e replay. Não é plataforma para operar.
 - **Estratégias:** 24 métodos (All Weather, Permanent Portfolio, Dividend Growth, GARP e outros) comparados com a sua carteira regra por regra, criador de regras próprias e carteiras de teste.
 - **Alertas:** avisos no app, por e-mail e no WhatsApp, e uma porta para o seu próprio robô consultar a carteira.
 - **Conexões:** IA com a sua chave, preço da sua conta brapi, memória da bolsa, primeiros passos e termos.
