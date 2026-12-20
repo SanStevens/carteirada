@@ -71,7 +71,7 @@
         <thead><tr><th>Mês</th><th class="num">Vendas de ações</th><th class="num">Comuns (15%)</th><th class="num">Day trade (20%)</th>
           <th class="num">FII e Fiagro (20%)</th><th class="num">Isento</th><th class="num">IR do mês</th><th class="num">IRRF abatido</th><th>DARF 6015</th></tr></thead>
         <tbody>${linhas.map((m) => `<tr>
-          <td><button class="link-btn" data-ops="${e(m.mes)}">${mesBR(m.mes)} ▾</button>${m.incompleto ? `<div class="ir-sub neg" title="Vendas sem a compra no livro ficam fora do imposto até a compra entrar">incompleto: ${brl(m.vendas_sem_custo)} vendidos sem custo</div>` : ""}</td>
+          <td><button class="link-btn" data-ops="${e(m.mes)}">${mesBR(m.mes)} ▾</button>${m.incompleto ? `<div class="ir-sub neg" title="Vendas sem a compra ou sem o preço no livro ficam fora do imposto até serem corrigidas">incompleto: ${m.vendas_sem_custo ? `${brl(m.vendas_sem_custo)} vendidos sem custo` : "venda sem preço"}</div>` : ""}</td>
           <td class="num">${m.vendas_acoes_swing ? brl(m.vendas_acoes_swing) : '<span class="muted">—</span>'}${m.vendas_acoes_swing ? `<div class="ir-sub ${m.isento_20k ? "pos" : ""}">${m.isento_20k ? "até R$ 20 mil: isento" : "acima de R$ 20 mil"}</div>` : ""}</td>
           ${catCel(m.categorias.comum)}${catCel(m.categorias.day_trade)}${catCel(m.categorias.fii)}
           <td class="num pos">${m.ganho_isento_acoes + m.ganho_isento_fi_infra ? brl(m.ganho_isento_acoes + m.ganho_isento_fi_infra) : '<span class="muted">—</span>'}</td>
@@ -93,7 +93,7 @@
   function opsHtml(m) {
     return `<table class="ir-tab ir-mini"><thead><tr><th>Data</th><th>Papel</th><th>Tipo</th><th class="num">Qtd</th><th class="num">Venda</th><th class="num">Custo médio</th><th class="num">Resultado</th></tr></thead>
       <tbody>${m.operacoes.map((o) => `<tr><td>${dataBR(o.data)}</td><td>${e(o.ticker)}</td><td>${o.day_trade ? "day trade" : e(o.tipo)}${o.isencao_20k && !o.day_trade ? " · isenção 20 mil" : ""}</td>
-        <td class="num">${n(o.quantidade, o.quantidade % 1 ? 4 : 0)}</td><td class="num">${brl(o.valor_venda)}</td><td class="num">${o.sem_custo ? '<span class="neg">falta a compra</span>' : brl(o.custo)}</td><td class="num ${cls(o.resultado)}">${o.sem_custo ? '<span class="muted">fora do cálculo</span>' : brl(o.resultado)}</td></tr>`).join("")}</tbody></table>`;
+        <td class="num">${n(o.quantidade, o.quantidade % 1 ? 4 : 0)}</td><td class="num">${brl(o.valor_venda)}</td><td class="num">${o.sem_custo ? '<span class="neg">falta a compra</span>' : o.sem_preco ? '<span class="neg">falta o preço</span>' : brl(o.custo)}</td><td class="num ${cls(o.resultado)}">${o.sem_custo || o.sem_preco ? '<span class="muted">fora do cálculo</span>' : brl(o.resultado)}</td></tr>`).join("")}</tbody></table>`;
   }
 
   function darfHtml() {
@@ -128,7 +128,7 @@
       ${zerados.length ? `<h4 class="ir-h4">Vendidos no ano · declarar com R$ 0,00 em 31/12/${DEC.ano} <span class="muted">(${zerados.length})</span></h4>${bensTabela(zerados, DEC.ano)}` : ""}
       <div class="ir-cols">
         <div class="ir-bloco"><h4>Rendimentos Isentos e Não Tributáveis</h4>
-          ${linha("Lucros e dividendos recebidos", ri.dividendos)}
+          ${linha("Lucros e dividendos recebidos", ri.dividendos, ri.dividendos_irrf > 0 ? `retido na fonte ${brl(ri.dividendos_irrf)} (10% acima de R$ 50 mil no mês da mesma empresa)` : "")}
           ${linha("Rendimentos de FII e Fiagro", ri.rendimentos_fii_fiagro)}
           ${linha("Ganho com ações", ri.ganho_acoes_ate_20mil, "meses com vendas até R$ 20 mil")}
           ${ri.ganho_fi_infra ? linha("Ganho com FI-Infra", ri.ganho_fi_infra) : ""}</div>

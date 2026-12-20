@@ -337,9 +337,9 @@ def atualizar_cotacoes() -> dict:
                     moeda = COALESCE(excluded.moeda, cotacoes.moeda),
                     fonte_publica = CASE WHEN excluded.fonte_publica != '' THEN excluded.fonte_publica ELSE cotacoes.fonte_publica END,
                     horario_publico = CASE WHEN excluded.horario_publico != '' THEN excluded.horario_publico ELSE cotacoes.horario_publico END,
-                    preco_api = excluded.preco_api,
-                    fonte_api = excluded.fonte_api,
-                    horario_api = excluded.horario_api,
+                    preco_api = COALESCE(excluded.preco_api, cotacoes.preco_api),
+                    fonte_api = CASE WHEN excluded.fonte_api != '' THEN excluded.fonte_api ELSE cotacoes.fonte_api END,
+                    horario_api = CASE WHEN excluded.horario_api != '' THEN excluded.horario_api ELSE cotacoes.horario_api END,
                     atualizado_em = excluded.atualizado_em
                 """,
                 (

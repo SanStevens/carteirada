@@ -71,6 +71,7 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
                for tk in sorted(livro) if tk not in na_carteira]
     conn = bh.conectar()
     itens, proximos, sem_dados = [], [], []
+    regs: list[dict] = []
     recebido_12m = 0.0
     por_mes: dict[str, float] = {}
     try:
@@ -111,29 +112,15 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
                     lim = min(int((ba._dt(e["data_ex"]) - timedelta(days=1)).strftime("%Y%m%d")), hoje_i)
                 return quantidade_na_data(movs, lim, splits)
 
-            renda_12m = 0.0
             for e in s["eventos"]:
                 if e["tipo"] not in TIPOS_DINHEIRO or not e["valor"]:
                     continue
                 por_acao = float(e["valor"]) if movs else base_hoje(e["data_ex"], float(e["valor"]))
-                liquido = por_acao * acoes_com_direito(e) * ((1 - ba.ir_jcp(e["data_pagamento"] or e["data_ex"])) if e["tipo"] == "jcp" else 1.0)
-                if liquido <= 0:
+                bruto = por_acao * acoes_com_direito(e)
+                if bruto <= 0:
                     continue
-                pag = e["data_pagamento"] or e["data_ex"]
-                eh_renda = e["tipo"] in ba.TIPOS_RENDA  # amortização é capital de volta: aparece nos próximos, não na renda
-                if eh_renda and not e.get("futuro") and e["data_ex"] > um_ano:
-                    renda_12m += liquido
-                if eh_renda and um_ano <= pag <= hoje_i and not e.get("futuro"):
-                    recebido_12m += liquido   # o que já caiu na conta nos últimos 365 dias (a mesma janela da aba Proventos)
-                if eh_renda and um_ano < pag <= hoje_i and not e.get("futuro"):
-                    chave = f"{str(pag)[:4]}-{str(pag)[4:6]}"
-                    por_mes[chave] = por_mes.get(chave, 0.0) + liquido
-                if pag > hoje_i:
-                    # a quantidade de hoje é a melhor estimativa de quanto você tinha (ou terá) na data com
-                    proximos.append({"ticker": tk, "tipo": e["tipo"], "data_com": _iso(e["data_com"]), "data_ex": _iso(e["data_ex"]),
-                                     "pagamento": _iso(pag), "por_acao": round(base_hoje(e["data_ex"], float(e["valor"])), 6),
-                                     "valor": round(liquido, 2), "_exato": liquido, "confirmado": not e.get("futuro"),
-                                     "pagamento_estimado": bool(e.get("pagamento_estimado"))})
+                regs.append({"tk": tk, "e": e, "bruto": bruto, "pag": e["data_pagamento"] or e["data_ex"],
+                             "fii": ba.nao_e_empresa(tk), "por_acao_hoje": base_hoje(e["data_ex"], float(e["valor"]))})
             if a.get("vendido"):
                 continue
             r = ba.renda_por_ano(tk, conn=conn)
@@ -141,14 +128,38 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
             preco = r.get("preco") or (s["nominal"][-1] if s["nominal"] else None)
             itens.append({
                 "ticker": tk, "nome": a.get("nome") or tk, "classe": a["classe"], "quantidade": qtd, "preco_medio": pm,
-                "preco": preco, "renda_12m": round(renda_12m, 2), "renda_mensal": round(renda_12m / 12, 2),
-                "yield_on_cost": round(renda_12m / (qtd * pm) * 100, 2) if qtd and pm else None,
-                "dy_atual": round(renda_12m / (qtd * preco) * 100, 2) if qtd and preco else None,
+                "preco": preco, "renda_12m": 0.0,
                 "anos_seguidos": r.get("sequencia"), "desde": r.get("desde"), "cortes_10a": r.get("cortes_10a"),
                 "base_quantidade": "livro" if movs else "atual",
             })
     finally:
         conn.close()
+    # retenção na fonte depois de somar tudo: os 10% sobre dividendos dependem do total do mês na mesma empresa
+    acima = ba.dividendos_acima_do_limite((g["tk"], g["e"]["tipo"], g["pag"], g["bruto"], g["fii"]) for g in regs)
+    renda_por_papel: dict[str, float] = {}
+    for g in regs:
+        e, tk, pag = g["e"], g["tk"], g["pag"]
+        liquido = g["bruto"] * (1 - ba.ir_provento(tk, e["tipo"], pag, acima, g["fii"]))
+        eh_renda = e["tipo"] in ba.TIPOS_RENDA  # amortização é capital de volta: aparece nos próximos, não na renda
+        if eh_renda and not e.get("futuro") and e["data_ex"] > um_ano:
+            renda_por_papel[tk] = renda_por_papel.get(tk, 0.0) + liquido
+        if eh_renda and um_ano <= pag <= hoje_i and not e.get("futuro"):
+            recebido_12m += liquido   # o que já caiu na conta nos últimos 365 dias (a mesma janela da aba Proventos)
+        if eh_renda and um_ano < pag <= hoje_i and not e.get("futuro"):
+            chave = f"{str(pag)[:4]}-{str(pag)[4:6]}"
+            por_mes[chave] = por_mes.get(chave, 0.0) + liquido
+        if pag > hoje_i:
+            # a quantidade de hoje é a melhor estimativa de quanto você tinha (ou terá) na data com
+            proximos.append({"ticker": tk, "tipo": e["tipo"], "data_com": _iso(e["data_com"]), "data_ex": _iso(e["data_ex"]),
+                             "pagamento": _iso(pag), "por_acao": round(g["por_acao_hoje"], 6),
+                             "valor": round(liquido, 2), "_exato": liquido, "confirmado": not e.get("futuro"),
+                             "pagamento_estimado": bool(e.get("pagamento_estimado"))})
+    for i in itens:
+        r12 = renda_por_papel.get(i["ticker"], 0.0)
+        qtd, pm, preco = i["quantidade"], i["preco_medio"], i["preco"]
+        i.update({"renda_12m": round(r12, 2), "renda_mensal": round(r12 / 12, 2),
+                  "yield_on_cost": round(r12 / (qtd * pm) * 100, 2) if qtd and pm else None,
+                  "dy_atual": round(r12 / (qtd * preco) * 100, 2) if qtd and preco else None})
     total_12m = sum(i["renda_12m"] for i in itens)
     custo = sum(i["quantidade"] * i["preco_medio"] for i in itens if i["preco_medio"])
     valor = sum(i["quantidade"] * (i["preco"] or 0) for i in itens)
@@ -175,7 +186,8 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
         "meses": list(reversed(meses)),
         "itens": itens,
         "sem_dados": sem_dados,
-        "nota": "Valores líquidos: JCP com 15% de IR retido; dividendos e rendimentos de FII isentos.",
+        "nota": "Valores líquidos: JCP com 15% de IR retido até 2025 e 17,5% a partir de 2026; dividendos isentos, salvo acima de "
+                "R$ 50 mil no mês da mesma empresa (10% sobre o total, de 2026 em diante); rendimentos de FII isentos.",
         "base_quantidade": ("livro" if all(i["base_quantidade"] == "livro" for i in itens) else
                             "misto" if any(i["base_quantidade"] == "livro" for i in itens) else "atual") if itens else "atual",
     }

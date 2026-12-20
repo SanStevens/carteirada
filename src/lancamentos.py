@@ -195,10 +195,17 @@ def registrar_inicial(ticker: str, desde: str, db_path: str | None = None) -> di
         a = _ativo(conn, tk)
     if not a:
         return {"ok": False, "ticker": tk, "erro": f"{tk} não está na carteira."}
-    falta = float(a["quantidade"] or 0.0) - _posicao_livro(tk)["qtd"]
+    livro = _posicao_livro(tk)
+    falta = float(a["quantidade"] or 0.0) - livro["qtd"]
     if falta <= 1e-6:
         return {"ok": True, "ticker": tk, "ja_estava": True}
-    ini = posicao_inicial_para(tk, d0, falta, float(a["preco_medio"] or 0.0))
+    # o que falta leva o custo que falta: com parte das compras já no livro (extrato de um período só), o preço médio
+    # da carteira continua o que a pessoa digitou
+    pm = float(a["preco_medio"] or 0.0)
+    resto = float(a["quantidade"] or 0.0) * pm - livro["custo"]
+    if livro["qtd"] > 1e-9 and resto > 0:
+        pm = resto / falta
+    ini = posicao_inicial_para(tk, d0, falta, pm)
     if not ini.get("ok"):
         return {**ini, "ticker": tk}
     r = {}

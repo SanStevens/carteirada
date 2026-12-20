@@ -96,8 +96,21 @@ def _movimentos_completos() -> list[dict]:
         return movs
 
 
-def processar(movs: list[dict]) -> dict:
-    """Percorre o livro em ordem e devolve as vendas com resultado, as posições por dia e os avisos."""
+def _fechamento_no_dia(tk: str, dia: str) -> float | None:
+    try:
+        import livro_eventos
+        return livro_eventos._preco_no_dia(tk, dia)
+    except Exception:
+        return None
+
+
+def processar(movs: list[dict], preco_do_dia=None) -> dict:
+    """Percorre o livro em ordem e devolve as vendas com resultado, as posições por dia e os avisos.
+
+    Venda gravada sem preço (a fração que a B3 leiloa chega assim no extrato de Movimentação, e um CSV pode trazer
+    preço zero) nunca vira prejuízo do tamanho do custo: entra pelo fechamento do dia e, sem ele, fica fora do imposto
+    com aviso, saindo da posição pelo preço médio."""
+    preco_do_dia = preco_do_dia or _fechamento_no_dia
     pos: dict[str, dict] = {}  # ticker → {qtd, custo}
     vendas: list[dict] = []
     historico_pos: list[tuple[str, dict]] = []  # (data, foto das posições no fim do dia)
@@ -131,11 +144,23 @@ def processar(movs: list[dict]) -> dict:
                                   "atribuído; somar esse valor ao custo reduz o imposto na venda.")
         # compras e vendas do dia por papel: o que casa no mesmo dia é day trade
         dia_tk: dict[str, dict] = defaultdict(lambda: {"cq": 0.0, "cv": 0.0, "vq": 0.0, "vv": 0.0})
+        sem_preco: list[tuple[str, float]] = []
         for m in lista:
             if m["tipo"] not in ("compra", "venda"):
                 continue
             x = float(m["quantidade"] or 0)
             valor = abs(float(m["valor_total"] or 0)) or x * float(m["preco_unitario"] or 0)
+            if m["tipo"] == "venda" and valor <= 0 and x > 0:
+                tk0 = m["ticker"].upper()
+                px = preco_do_dia(tk0, dia)
+                if px:
+                    valor = x * px
+                    avisos.append(f"{tk0}: venda de {x:g} em {dia[8:10]}/{dia[5:7]}/{dia[:4]} sem preço no histórico (a fração leiloada pela B3 "
+                                  f"chega assim no extrato): entrou pelo fechamento do dia, R$ {px:.2f}. O valor exato está no extrato, "
+                                  "na linha \"Leilão de fração\".")
+                else:
+                    sem_preco.append((tk0, x))
+                    continue
             d = dia_tk[m["ticker"].upper()]
             if m["tipo"] == "compra":
                 d["cq"] += x; d["cv"] += valor
@@ -176,6 +201,20 @@ def processar(movs: list[dict]) -> dict:
                     vendas.append({"data": dia, "ticker": tk, "tipo": info["tipo"], "categoria": info["categoria"],
                                    "quantidade": sem_custo, "valor_venda": round(sem_custo * pv, 2), "custo": None,
                                    "resultado": None, "sem_custo": True, "isencao_20k": info["isencao_20k"], "day_trade": False})
+        for tk, x in sem_preco:
+            p = pos.setdefault(tk, {"qtd": 0.0, "custo": 0.0})
+            info = cl(tk)
+            sai = min(x, max(p["qtd"], 0.0))
+            custo = sai * (p["custo"] / p["qtd"]) if p["qtd"] else 0.0
+            p["qtd"] -= sai
+            p["custo"] -= custo
+            if p["qtd"] < 1e-9:
+                p["qtd"], p["custo"] = 0.0, 0.0
+            avisos.append(f"{tk}: venda de {x:g} em {dia[8:10]}/{dia[5:7]}/{dia[:4]} sem preço no histórico e sem cotação do dia na memória "
+                          "da bolsa: ficou fora do imposto. Corrija o preço da venda em Compras e vendas.")
+            vendas.append({"data": dia, "ticker": tk, "tipo": info["tipo"], "categoria": info["categoria"], "quantidade": x,
+                           "valor_venda": 0.0, "custo": round(custo, 2), "resultado": None, "sem_preco": True,
+                           "isencao_20k": info["isencao_20k"], "day_trade": False})
         historico_pos.append((dia, {k: dict(v) for k, v in pos.items() if v["qtd"] > 1e-9}))
     return {"vendas": vendas, "posicoes": historico_pos, "avisos": list(dict.fromkeys(avisos)), "classes": cls_cache}
 
@@ -215,9 +254,9 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
         res = {"comum": 0.0, "day_trade": 0.0, "fii": 0.0}
         ganho_isento = 0.0
         isento_infra = 0.0
-        sem_custo = [v for v in vs if v.get("sem_custo")]
+        sem_custo = [v for v in vs if v.get("sem_custo") or v.get("sem_preco")]
         for v in vs:
-            if v.get("sem_custo"):
+            if v.get("sem_custo") or v.get("sem_preco"):
                 continue
             if v["categoria"] == "isento":
                 isento_infra += v["resultado"]
@@ -411,16 +450,22 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                 if q <= 0:
                     continue
                 bruto = q * e["valor"]
-                aliq_jcp = 0.175 if pag >= 20260101 else 0.15
                 out.append({"ticker": tk, "tipo": e["tipo"], "data_com": dcs,
                             "pagamento": f"{str(pag)[:4]}-{str(pag)[4:6]}-{str(pag)[6:8]}", "estimado_pagamento": not e["data_pagamento"] or bool(e.get("pagamento_estimado")),
-                            "quantidade": q, "valor_por_papel": e["valor"], "bruto": round(bruto, 2),
-                            "irrf": round(bruto * aliq_jcp, 2) if e["tipo"] == "jcp" else 0.0,
-                            "liquido": round(bruto * (1 - aliq_jcp), 2) if e["tipo"] == "jcp" else round(bruto, 2),
+                            "quantidade": q, "valor_por_papel": e["valor"], "bruto": round(bruto, 2), "_bruto": bruto,
                             "tipo_incerto": e["fonte"] != "fundamentus", "origem": _origem(origens.get(tk, []), dcs)})
     finally:
         if c is not None:
             c.close()
+    # retenção depois de juntar todos: os 10% sobre dividendos dependem do total do mês na mesma empresa (a mesma regra
+    # da aba Proventos e do card da carteira)
+    import bolsa_ajuste as ba
+    acima = ba.dividendos_acima_do_limite((p["ticker"], p["tipo"], p["pagamento"], p["_bruto"], ba.nao_e_empresa(p["ticker"])) for p in out)
+    for p in out:
+        aliq = ba.ir_provento(p["ticker"], p["tipo"], p["pagamento"], acima, ba.nao_e_empresa(p["ticker"]))
+        b = p.pop("_bruto")
+        p["irrf"] = round(b * aliq, 2)
+        p["liquido"] = round(b - b * aliq, 2)
     return out
 
 
@@ -477,15 +522,12 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     ap = apurar(ano, movs)
     ganho_isento = sum(m["ganho_isento_acoes"] for m in ap.get("meses", []))
     infra = sum(m["ganho_isento_fi_infra"] for m in ap.get("meses", []))
-    por_empresa_mes = defaultdict(float)
-    for p in provs:
-        if p["tipo"] == "dividendo":
-            por_empresa_mes[(p["ticker"][:4], p["pagamento"][:7])] += p["bruto"]
-    acima_50k = sorted({f"{k[0]} em {k[1]}" for k, v in por_empresa_mes.items() if v > 50000 and k[1] >= "2026-01"})
+    acima_50k = sorted({f"{p['ticker'][:4]} em {p['pagamento'][5:7]}/{p['pagamento'][:4]}" for p in provs if p["tipo"] == "dividendo" and p["irrf"] > 0})
     avisos = []
     if acima_50k:
-        avisos.append("Dividendos acima de R$ 50 mil no mês da mesma empresa a partir de 2026 têm retenção de 10% na fonte (Lei 15.270/2025): "
-                      + ", ".join(acima_50k) + ".")
+        avisos.append("Dividendos acima de R$ 50 mil no mês da mesma empresa, de 2026 em diante, têm 10% retidos na fonte sobre o total do mês "
+                      "(Lei 15.270/2025), e já estão descontados aqui: " + ", ".join(acima_50k) + ". O valor retido é antecipação do imposto "
+                      "mínimo anual; confira no informe de rendimentos da empresa onde ele entra na declaração.")
     if any(p["tipo_incerto"] for p in provs):
         avisos.append("Alguns proventos vieram de fonte que não separa dividendo de JCP: confira no informe de rendimentos da corretora.")
     if any(p["estimado_pagamento"] for p in provs):
@@ -498,7 +540,7 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     return {
         "ok": True, "ano": ano, "bens_e_direitos": bens,
         "rendimentos_isentos": {
-            "dividendos": soma("dividendo"), "rendimentos_fii_fiagro": soma("rendimento"),
+            "dividendos": soma("dividendo", "bruto"), "dividendos_irrf": soma("dividendo", "irrf"), "rendimentos_fii_fiagro": soma("rendimento"),
             "ganho_acoes_ate_20mil": round(ganho_isento, 2), "ganho_fi_infra": round(infra, 2)},
         "tributacao_exclusiva": {"jcp_liquido": soma("jcp"), "jcp_irrf": soma("jcp", "irrf"), "jcp_bruto": soma("jcp", "bruto")},
         "renda_variavel": [{"mes": m["mes"], **{k: m["categorias"][k]["resultado"] for k in ("comum", "day_trade", "fii")},

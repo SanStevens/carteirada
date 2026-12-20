@@ -400,7 +400,13 @@ def _conferir_provento(op: dict, db_path=None) -> str:
         at = conn.execute("SELECT quantidade FROM ativos WHERE ticker = ?", (tk,)).fetchone()
     if not evs:
         return f"Não achei provento de {tk} com pagamento nos últimos 45 dias. Se o pagamento é novo, atualize os proventos na aba Proventos e mande de novo."
+    import bolsa_ajuste as ba
     for e in evs:
+        if e["tipo_evento"] == "jcp":   # pela data do pagamento, como a aba Proventos (linha antiga pode ter 15% gravado)
+            e["aliquota_ir_pct"] = ba.ir_jcp(e["data_pagamento"] or e["data_com"]) * 100
+            if e["quantidade_elegivel"]:
+                e["imposto_retido"] = round(float(e["valor_bruto"] or 0) * e["aliquota_ir_pct"] / 100.0, 2)
+                e["valor_liquido"] = round(float(e["valor_bruto"] or 0) - e["imposto_retido"], 2)
         q = e["quantidade_elegivel"]
         if not q:  # sem extrato para saber a posição na data-com: estima com a posição de hoje
             q = float(at["quantidade"]) if at else 0.0

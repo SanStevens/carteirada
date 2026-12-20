@@ -1857,8 +1857,12 @@ document.getElementById("form-mov-nova")?.addEventListener("submit", async (e) =
 document.getElementById("form-mov-csv")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
-  await fetch("/api/movimentacoes/csv", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  e.target.reset();
+  const d = await (await fetch("/api/movimentacoes/csv", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+  const partes = [`${d.importados} ${d.importados === 1 ? "linha entrou" : "linhas entraram"}`];
+  if (d.repetidas) partes.push(`${d.repetidas} já ${d.repetidas === 1 ? "estava" : "estavam"} no livro`);
+  if (d.erros) partes.push(`${d.erros} com problema`);
+  toast(partes.join(", ") + "." + (d.detalhes?.length ? " " + d.detalhes.slice(0, 3).join(" ") : ""), d.erros ? "erro" : "ok", d.erros ? 9000 : 4200);
+  if (!d.erros) e.target.reset();
   await carregarMovimentacoesUI();
 });
 
@@ -1872,7 +1876,8 @@ document.getElementById("mov-b3-arquivo")?.addEventListener("change", async (e) 
   e.target.value = "";
   if (!d.ok) { out.innerHTML = `<p class="neg">${esc(d.erro || "Não consegui ler o arquivo.")}</p>`; return; }
   const fmtQ = (v) => v == null ? "—" : Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
-  out.innerHTML = `<p class="pos">${esc(f.name)} (${d.formato === "negociacao" ? "Negociação" : "Movimentação"}): ${d.importadas} movimentações novas${d.repetidas ? `, ${d.repetidas} já estavam no livro` : ""}.</p>
+  out.innerHTML = `<p class="pos">${esc(f.name)} (${d.formato === "negociacao" ? "Negociação" : "Movimentação"}): ${d.importadas} movimentações novas${d.repetidas ? `, ${d.repetidas} já estavam no livro` : ""}${d.precos_corrigidos ? `, ${d.precos_corrigidos} ${d.precos_corrigidos > 1 ? "frações vendidas em leilão ganharam" : "fração vendida em leilão ganhou"} o preço que estava faltando` : ""}.</p>
+    ${d.posicao_digitada_substituida?.length ? `<p class="muted">${d.posicao_digitada_substituida.map(esc).join(", ")}: a posição que você digitou à mão deu lugar às compras do extrato${d.posicao_digitada_mantida?.length ? `; ficou com a data que você informou só a parte de antes do extrato (${d.posicao_digitada_mantida.map(esc).join(", ")})` : ""}.</p>` : ""}
     ${d.problemas.length ? `<ul class="b3-lista neg">${d.problemas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
     ${d.divergencias.length ? `<p class="muted">Posição pelo extrato diferente da carteira cadastrada (a carteira não foi mexida):</p>
       <ul class="b3-lista">${d.divergencias.map((x) => `<li><b>${esc(x.ticker)}</b>: extrato ${fmtQ(x.extrato)} · carteira ${fmtQ(x.carteira)}</li>`).join("")}</ul>

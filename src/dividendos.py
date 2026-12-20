@@ -517,6 +517,7 @@ def recalcular_elegibilidade_proventos(ticker: str = "", db_path: str | None = N
                 (qtd, st_dir, bruto, ir, liq, r["id"]),
             )
         atualizados += 1
+    aplicar_limite_dividendos(db_path)
     return atualizados
 
 
@@ -536,8 +537,14 @@ def registrar_movimentacao(
     tp = (tipo or "compra").strip().lower()
     if tp not in ("compra", "venda", "desdobramento", "grupamento", "bonificacao", "aporte", "resgate"):
         return {"ok": False, "erro": f"Tipo de movimentação inválido: {tp}"}
+    if len(dt) == 10 and dt[2] == "/" and dt[5] == "/":
+        dt = f"{dt[6:]}-{dt[3:5]}-{dt[:2]}"   # 10/03/2026, como a pessoa escreve
+    try:
+        date.fromisoformat(dt)
+    except ValueError:
+        dt = ""
     if not tk or len(dt) != 10:
-        return {"ok": False, "erro": "Informe ticker e data (YYYY-MM-DD)."}
+        return {"ok": False, "erro": "Informe ticker e data (dd/mm/aaaa ou aaaa-mm-dd)."}
     qtd = float(quantidade or 0.0)
     px = float(preco_unitario or 0.0)
     if qtd <= 0:
@@ -580,31 +587,60 @@ def excluir_movimentacao(mov_id: int, db_path: str | None = None) -> dict:
 
 
 def importar_movimentacoes_csv(csv_texto: str, db_path: str | None = None) -> dict:
-    """Importa movimentações reais via CSV (`ticker,data,tipo,quantidade,preco_unitario,moeda,observacao`)."""
-    reader = csv.DictReader(io.StringIO(csv_texto.strip()))
-    importados = 0
-    erros = 0
-    for r in reader:
-        tk = (r.get("ticker") or r.get("ativo") or "").strip().upper()
-        dt = (r.get("data") or r.get("date") or "").strip()[:10]
-        tp = (r.get("tipo") or r.get("operacao") or "compra").strip().lower()
+    """Importa movimentações coladas na tela: `ticker,data,tipo,quantidade,preco_unitario[,moeda,observacao]`, com ou sem
+    a linha de cabeçalho (a tela pede só as linhas). Colar o mesmo texto de novo não duplica: a linha igual (papel, dia,
+    tipo, quantidade e preço) que já está no livro é pulada, respeitando quantas vezes aparece. Compra e venda sem preço
+    são recusadas, porque viram custo zero ou prejuízo que não existiu."""
+    texto = (csv_texto or "").strip()
+    if not texto:
+        return {"ok": False, "importados": 0, "repetidas": 0, "erros": 0, "detalhes": ["Cole ao menos uma linha."]}
+    sep = ";" if texto.count(";") > texto.count(",") else ","
+    linhas = [ln for ln in csv.reader(io.StringIO(texto), delimiter=sep) if any(c.strip() for c in ln)]
+    cab = [c.strip().lower() for c in linhas[0]]
+    campos = ["ticker", "data", "tipo", "quantidade", "preco_unitario", "moeda", "observacao"]
+    if {"ticker", "ativo"} & set(cab):
+        apelidos = {"ativo": "ticker", "date": "data", "operacao": "tipo", "qtd": "quantidade", "preco": "preco_unitario"}
+        campos = [apelidos.get(c, c) for c in cab]
+        linhas = linhas[1:]
+    with conectar(db_path) as conn:
+        contagem: dict[tuple, int] = {}
+        for r in conn.execute("SELECT ticker, data, tipo, quantidade, preco_unitario FROM movimentacoes"):
+            k = (r[0], r[1], r[2], round(float(r[3]), 6), round(float(r[4] or 0), 4))
+            contagem[k] = contagem.get(k, 0) + 1
+    importados = repetidas = erros = 0
+    detalhes: list[str] = []
+    for n, ln in enumerate(linhas, 1):
+        r = {campos[i]: (ln[i] if i < len(ln) else "").strip() for i in range(len(campos))}
+        tk = r.get("ticker", "").upper()
+        dt = r.get("data", "")[:10]
+        tp = (r.get("tipo") or "compra").lower()
         try:
-            q = float(r.get("quantidade") or r.get("qtd") or 0)
-            px = float(r.get("preco_unitario") or r.get("preco") or 0)
+            q = float((r.get("quantidade") or "0").replace(",", ".")) if sep == ";" else float(r.get("quantidade") or 0)
+            px = float((r.get("preco_unitario") or "0").replace(",", ".")) if sep == ";" else float(r.get("preco_unitario") or 0)
         except ValueError:
             erros += 1
+            detalhes.append(f"Linha {n}: quantidade e preço precisam ser números.")
             continue
-        res = registrar_movimentacao(
-            tk, dt, tp, q, px,
-            moeda=(r.get("moeda") or "BRL").strip().upper(),
-            observacao=(r.get("observacao") or "CSV").strip(),
-            db_path=db_path,
-        )
+        if tp in ("compra", "venda") and px <= 0:
+            erros += 1
+            detalhes.append(f"Linha {n} ({tk} {dt}): {tp} sem preço. Informe o preço de cada ação.")
+            continue
+        if len(dt) == 10 and dt[2] == "/" and dt[5] == "/":
+            dt = f"{dt[6:]}-{dt[3:5]}-{dt[:2]}"
+        k = (tk, dt, tp, round(q, 6), round(px, 4))
+        if contagem.get(k, 0) > 0:
+            contagem[k] -= 1
+            repetidas += 1
+            continue
+        res = registrar_movimentacao(tk, dt, tp, q, px, moeda=(r.get("moeda") or "BRL").upper(),
+                                     observacao=r.get("observacao") or "CSV", db_path=db_path)
         if res.get("ok"):
             importados += 1
         else:
             erros += 1
-    return {"ok": importados > 0, "importados": importados, "erros": erros}
+            detalhes.append(f"Linha {n}: {res.get('erro')}")
+    return {"ok": importados > 0 or (repetidas > 0 and not erros), "importados": importados, "repetidas": repetidas,
+            "erros": erros, "detalhes": detalhes[:20]}
 
 
 def _iso_int(v) -> str | None:
@@ -808,7 +844,50 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
         )
         if r.get("ok"):
             salvos += 1
+    aplicar_limite_dividendos(db_path)
     return salvos
+
+
+def aplicar_limite_dividendos(db_path: str | None = None) -> int:
+    """Grava nas linhas de dividendo a retenção de 10% quando a mesma empresa paga mais de R$ 50 mil no mês (2026 em
+    diante), e tira quando deixa de passar. Cada linha sozinha não sabe o total do mês, por isso é uma passada no fim.
+    Linhas com alíquota escolhida pela pessoa não mudam."""
+    import bolsa_ajuste as ba
+    with conectar(db_path) as conn:
+        # JCP gravado pela regra antiga (15%) e pago de 2026 em diante: 17,5%, em todas as linhas (não só nas que a
+        # sincronização refaz), para o robô e qualquer outra leitura da tabela darem o mesmo valor da aba
+        conn.execute(
+            "UPDATE proventos SET aliquota_ir_pct = 17.5, regra_tributaria = 'BR_JCP_LC_224_17_5', "
+            "imposto_retido = ROUND(COALESCE(valor_bruto, 0) * 0.175, 4), valor_liquido = ROUND(COALESCE(valor_bruto, 0) * 0.825, 4) "
+            "WHERE tipo_evento = 'jcp' AND COALESCE(regra_tributaria, '') IN ('', 'BR_JCP_LEI_9249_15') "
+            "AND SUBSTR(COALESCE(data_pagamento, data_com, data_ex, ''), 1, 10) >= '2026-01-01'")
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, ticker, data_pagamento, data_com, valor_bruto, valor_por_ativo, quantidade_elegivel, aliquota_ir_pct, regra_tributaria "
+            "FROM proventos WHERE tipo_evento = 'dividendo' AND status != 'CANCELADO' AND UPPER(COALESCE(moeda, 'BRL')) = 'BRL' "
+            "AND COALESCE(regra_tributaria, '') != 'OVERRIDE_USUARIO'")]
+        hoje_q = {str(r[0]).upper(): float(r[1] or 0) for r in conn.execute(
+            "SELECT ticker, SUM(quantidade) FROM ativos WHERE classe != 'renda_fixa' GROUP BY UPPER(ticker)")}
+
+        def bruto_real(r):   # sem histórico, a linha guarda o valor por ação: estima com a quantidade de hoje, como a aba
+            if r["quantidade_elegivel"] is not None:
+                return float(r["valor_bruto"] or 0)
+            return float(r["valor_por_ativo"] or 0) * hoje_q.get(str(r["ticker"]).upper(), 0.0)
+        acima = ba.dividendos_acima_do_limite((r["ticker"], "dividendo", r["data_pagamento"] or r["data_com"] or "", bruto_real(r),
+                                               ba.nao_e_empresa(r["ticker"])) for r in rows)
+        mudou = 0
+        for r in rows:
+            pag = r["data_pagamento"] or r["data_com"] or ""
+            aliq = ba.ir_dividendo(r["ticker"], pag, acima) if not ba.nao_e_empresa(r["ticker"]) else 0.0
+            if abs(float(r["aliquota_ir_pct"] or 0) - aliq * 100) < 1e-9:
+                continue
+            if aliq == 0 and (r["regra_tributaria"] or "") not in ("BR_DIV_PF_ACIMA_50K_2026_10", "BR_DIV_PF_FAIXA_ISENTA_2026"):
+                continue   # alíquota de outra regra (exterior, por exemplo): não é desta passada
+            bruto = float(r["valor_bruto"] or 0)
+            regra = "BR_DIV_PF_ACIMA_50K_2026_10" if aliq else "BR_DIV_PF_FAIXA_ISENTA_2026"
+            conn.execute("UPDATE proventos SET aliquota_ir_pct = ?, imposto_retido = ?, valor_liquido = ?, regra_tributaria = ? WHERE id = ?",
+                         (aliq * 100, round(bruto * aliq, 4), round(bruto - bruto * aliq, 4), regra, r["id"]))
+            mudou += 1
+    return mudou
 
 
 # ============================================================================
@@ -889,6 +968,7 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
     por_trimestre: dict[str, float] = {}
     por_ano: dict[str, float] = {}
     proximos = []
+    pre: list[tuple] = []
 
     for r in rows:
         d = dict(r)
@@ -920,12 +1000,24 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
 
         if qtd_el <= 0:
             continue
+        pre.append((d, tk, it, fora_da_carteira, tp, d_pag, qtd_el, estimado))
 
+    # os 10% sobre dividendos dependem do total do mês na mesma empresa: soma tudo antes de calcular cada linha
+    import bolsa_ajuste as ba
+    acima = ba.dividendos_acima_do_limite(
+        (tk, tp, d_pag, float(d["valor_por_ativo"] or 0) * q, ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior"))
+        for d, tk, it, _, tp, d_pag, q, _ in pre if (d["moeda"] or "BRL").upper() == "BRL")
+
+    for d, tk, it, fora_da_carteira, tp, d_pag, qtd_el, estimado in pre:
         regra_antiga_jcp = tp == "jcp" and (d.get("regra_tributaria") or "") in ("", "BR_JCP_LEI_9249_15") and d_pag >= "2026-01-01"
         aliq = (float(d["aliquota_ir_pct"]) / 100.0) if d.get("aliquota_ir_pct") is not None and not regra_antiga_jcp else _aliquota_ir(
             tp, d["moeda"], data_evento=d_pag or d.get("data_com") or d.get("data_ex") or "",
             tipo_investidor=d.get("tipo_investidor") or "PF", jurisdicao=d.get("jurisdicao") or "BR",
         )
+        if tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and (d.get("regra_tributaria") or "").startswith(("BR_DIV_PF", "PADRAO", "BR_DIV_LEI")) or (
+                tp == "dividendo" and (d["moeda"] or "BRL").upper() == "BRL" and not d.get("regra_tributaria")):
+            # acima de R$ 50 mil no mês da mesma empresa (2026 em diante): 10% sobre o total; abaixo, isento
+            aliq = 0.0 if (ba.nao_e_empresa(tk) or (it.get("classe") or "") in ("fii", "etf", "exterior")) else ba.ir_dividendo(tk, d_pag, acima)
         bruto_orig = float(d["valor_por_ativo"]) * qtd_el
         liq_orig = bruto_orig * (1.0 - aliq)
 

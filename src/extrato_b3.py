@@ -183,6 +183,7 @@ def interpretar(linhas: list[list]) -> dict:
     i0, cols, formato = _cabecalho(linhas)
     get = lambda ln, *nomes: next((ln[cols[n]] for n in nomes if n in cols and cols[n] < len(ln)), "")  # noqa: E731
     movs, ignoradas, eventos = [], {}, []
+    leiloes: list[dict] = []
     cal = _calendario() if formato == "movimentacao" else []
 
     def ignorar(motivo: str):
@@ -226,8 +227,9 @@ def interpretar(linhas: list[list]) -> dict:
             if not q:
                 ignorar("liquidação sem quantidade")
                 continue
-            movs.append({"ticker": tk, "data": _pregoes_antes(dia, 2, cal), "tipo": "compra" if credito else "venda",
-                         "quantidade": q, "preco": px or 0.0, "origem": "B3 movimentação (data do negócio = liquidação − 2 pregões)"})
+            prazo = _prazo_liquidacao(dia)
+            movs.append({"ticker": tk, "data": _pregoes_antes(dia, prazo, cal), "tipo": "compra" if credito else "venda",
+                         "quantidade": q, "preco": px or 0.0, "origem": f"B3 movimentação (data do negócio = liquidação − {prazo} pregões)"})
         elif mov.startswith("desdobro") or mov.startswith("grupamento"):
             eventos.append({"ticker": tk, "data": dia, "tipo": "desdobramento" if mov.startswith("desdobro") else "grupamento",
                             "delta": (q or 0.0) * (1 if credito else -1)})
@@ -237,6 +239,11 @@ def interpretar(linhas: list[list]) -> dict:
         elif mov.startswith("fracao em ativos"):
             if q and not credito:  # fração que a B3 leiloou: sai da posição (o dinheiro vem no "leilão de fração")
                 movs.append({"ticker": tk, "data": dia, "tipo": "venda", "quantidade": q, "preco": 0.0, "origem": "B3 movimentação (fração)"})
+        elif mov.startswith("leilao de fracao") and credito:
+            valor = _num(get(ln, "valor da operacao", "valor"))
+            if not valor and q and px:
+                valor = q * px
+            leiloes.append({"ticker": tk, "data": dia, "quantidade": q or 0.0, "valor": valor or 0.0})
         elif mov.startswith("resgate") and q and not credito:
             movs.append({"ticker": tk, "data": dia, "tipo": "venda", "quantidade": q, "preco": px or 0.0, "origem": "B3 movimentação (resgate)"})
         elif any(mov.startswith(p) for p in ("dividendo", "juros sobre capital", "rendimento", "leilao de fracao",
@@ -244,7 +251,42 @@ def interpretar(linhas: list[list]) -> dict:
             ignorar("provento em dinheiro (a renda é calculada pela memória da bolsa)")
         else:
             ignorar(f"movimentação {mov or '?'}")
-    return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas}
+    sobrando = _precificar_fracoes(movs, leiloes)
+    return {"formato": formato, "movs": movs, "eventos": eventos, "ignoradas": ignoradas, "leiloes": sobrando}
+
+
+def _prazo_liquidacao(dia_liquidacao: str) -> int:
+    """A B3 liquidava em D+3 e passou a D+2 nos negócios de 27/05/2019 em diante (liquidados a partir de 29/05/2019,
+    mesmo dia dos negócios de 24/05, ainda em D+3: esse único dia fica com D+2)."""
+    return 3 if dia_liquidacao < "2019-05-29" else 2
+
+
+def _precificar_fracoes(movs: list[dict], leiloes: list[dict]) -> list[dict]:
+    """A fração debitada chega sem preço; o dinheiro dela vem semanas depois na linha "Leilão de fração". Junta as duas
+    para a venda da fração ter o preço que de fato pagaram. Sem a linha do leilão (ainda não saiu, ou o período baixado
+    não pega), usa o fechamento do dia; sem isso, a venda fica sem preço e o imposto a deixa de fora com aviso."""
+    usados = set()
+    for m in movs:
+        if m["origem"] != "B3 movimentação (fração)" or m["preco"]:
+            continue
+        cand = [(i, l) for i, l in enumerate(leiloes) if i not in usados and l["ticker"] == m["ticker"] and l["valor"] > 0
+                and m["data"] <= l["data"] <= (date.fromisoformat(m["data"]) + timedelta(days=120)).isoformat()]
+        cand.sort(key=lambda x: (abs(x[1]["quantidade"] - m["quantidade"]) > 1e-6, x[1]["data"]))
+        if cand:
+            i, l = cand[0]
+            usados.add(i)
+            m["preco"] = round(l["valor"] / m["quantidade"], 6)
+            m["origem"] = "B3 movimentação (fração, preço do leilão)"
+            continue
+        try:
+            import livro_eventos
+            px = livro_eventos._preco_no_dia(m["ticker"], m["data"])
+        except Exception:
+            px = None
+        if px:
+            m["preco"] = round(px, 6)
+            m["origem"] = "B3 movimentação (fração, preço do fechamento: o leilão não está no extrato)"
+    return [l for i, l in enumerate(leiloes) if i not in usados and l["valor"] > 0]
 
 
 def _posicao(movs: list[dict], ate: str) -> float:
@@ -295,22 +337,59 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
     with conectar(db_path) as conn:
         existentes: dict[str, list[dict]] = {}
         contagem: dict[tuple, int] = {}
-        for row in conn.execute("SELECT ticker, data, tipo, quantidade FROM movimentacoes"):
-            tk, d, t, q = row[0], row[1], row[2], float(row[3])
+        saldo_dia: dict[tuple, float] = {}       # (papel, dia, compra|venda) → quanto já está no livro
+        sem_preco: dict[tuple, list[int]] = {}   # vendas gravadas a R$ 0 (fração de importação antiga)
+        no_arquivo = {m["ticker"] for m in r["movs"]} | {e["ticker"] for e in r["eventos"]}
+        tapa_buraco: dict[str, str] = {}   # papel → data que a pessoa informou ao digitar a posição sem extrato
+        for row in conn.execute("SELECT id, ticker, data FROM movimentacoes WHERE observacao LIKE 'posição inicial%'"):
+            if row[1] in no_arquivo:
+                tapa_buraco[row[1]] = min(tapa_buraco.get(row[1], "9999"), row[2])
+        if tapa_buraco:
+            conn.executemany("DELETE FROM movimentacoes WHERE ticker = ? AND observacao LIKE 'posição inicial%'", [(tk,) for tk in tapa_buraco])
+        for row in conn.execute("SELECT id, ticker, data, tipo, quantidade, preco_unitario FROM movimentacoes"):
+            mid, tk, d, t, q, px = row[0], row[1], row[2], row[3], float(row[4]), float(row[5] or 0)
             existentes.setdefault(tk, []).append({"ticker": tk, "data": d, "tipo": t, "quantidade": q})
             k = (tk, d, t, round(q, 6))
             contagem[k] = contagem.get(k, 0) + 1
+            if t in ("compra", "venda"):
+                saldo_dia[(tk, d, t)] = saldo_dia.get((tk, d, t), 0.0) + q
+            if t == "venda" and px <= 0:
+                sem_preco.setdefault(k, []).append(mid)
         repetidas = 0
+        precos_corrigidos = 0
+
+        def corrigir_preco(m: dict) -> None:
+            """A mesma fração já estava no livro sem preço: agora o arquivo traz o preço, então ele entra na linha que existe."""
+            nonlocal precos_corrigidos
+            ids = sem_preco.get((m["ticker"], m["data"], m["tipo"], round(m["quantidade"], 6)))
+            if m["tipo"] == "venda" and m.get("preco") and ids:
+                conn.execute("UPDATE movimentacoes SET preco_unitario = ?, valor_total = ?, observacao = ? WHERE id = ?",
+                             (m["preco"], round(m["quantidade"] * m["preco"], 4), m["origem"], ids.pop()))
+                precos_corrigidos += 1
 
         def sem_repetidas(ms: list[dict]) -> list[dict]:
+            """O que já está no livro não entra de novo. Compra e venda contam pela soma do dia no papel: o extrato de
+            Negociação traz cada negócio (100 + 50) e o de Movimentação a liquidação do dia somada (150), e os dois
+            são o mesmo negócio. Duas compras iguais no mesmo dia continuam valendo: só pula o que o livro já cobre."""
             nonlocal repetidas
             out = []
             for m in sorted(ms, key=lambda m: m["data"]):
                 k = (m["ticker"], m["data"], m["tipo"], round(m["quantidade"], 6))
+                kd = (m["ticker"], m["data"], m["tipo"])
                 if contagem.get(k, 0) > 0:
                     contagem[k] -= 1
+                    if kd in saldo_dia:
+                        saldo_dia[kd] = max(0.0, saldo_dia[kd] - m["quantidade"])
                     repetidas += 1
+                    corrigir_preco(m)
                     continue
+                if m["tipo"] in ("compra", "venda") and saldo_dia.get(kd, 0.0) > 1e-9:
+                    coberto = min(saldo_dia[kd], m["quantidade"])
+                    saldo_dia[kd] -= coberto
+                    if m["quantidade"] - coberto <= 1e-9:
+                        repetidas += 1
+                        continue
+                    m = {**m, "quantidade": round(m["quantidade"] - coberto, 6)}   # só a parte que o livro ainda não tem
                 out.append(m)
             return out
         # primeiro tira o que já está no livro; só então calcula a proporção de desdobros com a posição verdadeira
@@ -318,12 +397,36 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
         eventos, problemas = _resolver_eventos(gravar, r["eventos"], existentes)
         gravar += sem_repetidas(eventos)
         todos = r["movs"] + eventos
+        for l in r.get("leiloes") or []:
+            alvo = conn.execute(
+                "SELECT id, quantidade FROM movimentacoes WHERE ticker = ? AND tipo = 'venda' AND COALESCE(preco_unitario, 0) <= 0 "
+                "AND data <= ? AND data >= ? ORDER BY ABS(quantidade - ?), data DESC LIMIT 1",
+                (l["ticker"], l["data"], (date.fromisoformat(l["data"]) - timedelta(days=120)).isoformat(), l["quantidade"])).fetchone()
+            if alvo and float(alvo[1]) > 0:
+                px = round(l["valor"] / float(alvo[1]), 6)
+                conn.execute("UPDATE movimentacoes SET preco_unitario = ?, valor_total = ?, observacao = ? WHERE id = ?",
+                             (px, round(l["valor"], 4), "B3 movimentação (fração, preço do leilão)", alvo[0]))
+                precos_corrigidos += 1
         agora = agora_iso()
         conn.executemany(
             """INSERT INTO movimentacoes (ticker, data, tipo, quantidade, preco_unitario, valor_total, moeda, observacao, criado_em)
                VALUES (?, ?, ?, ?, ?, ?, 'BRL', ?, ?)""",
             [(m["ticker"], m["data"], m["tipo"], m["quantidade"], m["preco"], round(m["quantidade"] * m["preco"], 4),
               m["origem"], agora) for m in gravar])
+    # a posição digitada à mão era o lugar do extrato que faltava: o que o extrato agora explica sai; o resto (compras
+    # anteriores ao período baixado) volta com a data que a pessoa informou
+    refeitas = []
+    if tapa_buraco:
+        import lancamentos
+        with conectar(db_path) as conn:
+            primeira = {row[0]: row[1] for row in conn.execute(
+                "SELECT ticker, MIN(data) FROM movimentacoes WHERE tipo IN ('compra', 'bonificacao') GROUP BY ticker")}
+        for tk, d0 in sorted(tapa_buraco.items()):
+            if d0 < primeira.get(tk, "9999"):
+                rr = lancamentos.registrar_inicial(tk, d0, db_path=db_path)
+                if rr.get("ok") and not rr.get("ja_estava"):
+                    refeitas.append(tk)
+    with conectar(db_path) as conn:
         # posição do livro x carteira cadastrada
         livro: dict[str, list[dict]] = {}
         for row in conn.execute("SELECT ticker, data, tipo, quantidade FROM movimentacoes"):
@@ -333,8 +436,13 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
     hoje = date.today().isoformat()
     afetados = sorted({m["ticker"] for m in todos})
     divergencias = []
+    try:   # a mesma conta do imposto e da carteira: com desdobramentos e bonificações da memória da bolsa
+        import imposto
+        hoje_livro = imposto.posicao_em(imposto.processar(imposto._movimentos_completos())["posicoes"], hoje)
+    except Exception:
+        hoje_livro = None
     for tk in afetados:
-        q_livro = round(_posicao(livro.get(tk, []), hoje), 4)
+        q_livro = round(float((hoje_livro.get(tk) or {}).get("qtd") or 0.0) if hoje_livro is not None else _posicao(livro.get(tk, []), hoje), 4)
         q_cart = carteira.get(tk)
         if q_cart is None or abs(q_cart - q_livro) > 1e-6:
             divergencias.append({"ticker": tk, "extrato": q_livro, "carteira": q_cart})
@@ -345,7 +453,8 @@ def importar_extrato_b3(dados: bytes, db_path: str | None = None) -> dict:
     except Exception:
         pass
     return {
-        "ok": True, "formato": r["formato"], "importadas": len(gravar), "repetidas": repetidas,
+        "ok": True, "formato": r["formato"], "importadas": len(gravar), "repetidas": repetidas, "precos_corrigidos": precos_corrigidos,
+        "posicao_digitada_substituida": sorted(tapa_buraco), "posicao_digitada_mantida": refeitas,
         "ignoradas": [{"motivo": k, "linhas": v} for k, v in sorted(r["ignoradas"].items(), key=lambda x: -x[1])],
         "problemas": problemas, "divergencias": divergencias, "ativos": afetados,
     }

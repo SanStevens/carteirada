@@ -110,10 +110,12 @@ class RoboTestCase(unittest.TestCase):
             c.execute("""INSERT INTO proventos (ativo_id, emissor_id, data_coleta, ticker, tipo_evento, data_com, data_pagamento, valor_por_ativo, moeda,
                          valor_bruto, valor_liquido, imposto_retido, quantidade_elegivel, status, aliquota_ir_pct, chave_dedup)
                          VALUES (?, 'PETR', ?, 'PETR4','jcp',?,?,0.5,'BRL',50.0,42.5,7.5,100,'PAGO',15,'k1')""", (aid, self.ontem, self.ontem, self.ontem))
-        bate = self.fala("recebi 42,50 de PETR4")["resposta"]
+        # a linha foi gravada com 15% (regra antiga); o robô usa a regra da data do pagamento, como a aba Proventos
+        liquido, retido = ("41,25", "8,75") if self.ontem >= "2026-01-01" else ("42,50", "7,50")
+        bate = self.fala(f"recebi {liquido} de PETR4")["resposta"]
         self.assertTrue(bate.startswith("Bate."))
         self.assertIn("R$ 50,00 sem imposto", bate)
-        self.assertIn("R$ 7,50", bate)
+        self.assertIn(f"R$ {retido}", bate)
         self.assertIn("sem imposto", self.fala("recebi 50 de petr4")["resposta"].split(".")[0])
         self.assertTrue(self.fala("recebi 30 de PETR4")["resposta"].startswith("Não bate"))
 

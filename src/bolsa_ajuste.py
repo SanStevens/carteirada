@@ -692,6 +692,65 @@ def ir_jcp(pagamento) -> float:
     return IR_JCP_2026 if d >= 20260101 else IR_JCP
 
 
+LIMITE_DIVIDENDO_MES = 50000.0  # Lei 15.270/2025: acima disso no mês, a mesma empresa retém 10% sobre o total pago
+IR_DIVIDENDO_ACIMA = 0.10
+
+
+def _iso_pag(pagamento) -> str:
+    s = str(pagamento or "").strip()
+    if len(s) == 8 and s.isdigit():
+        return f"{s[:4]}-{s[4:6]}-{s[6:]}"
+    return s[:10]
+
+
+def empresa_do_papel(ticker: str) -> str:
+    """PETR3 e PETR4 são a mesma empresa (o limite de R$ 50 mil é por empresa pagadora, não por papel)."""
+    return (ticker or "").strip().upper()[:4]
+
+
+def dividendos_acima_do_limite(pagamentos) -> set:
+    """Recebe (ticker, tipo, pagamento, bruto, fii) de cada provento e devolve as (empresa, mês) em que os dividendos
+    pagos a partir de 2026 passam de R$ 50 mil: nesses meses a empresa retém 10% sobre o total do mês, não só sobre o
+    que passa. JCP tem regra própria e rendimento de FII/Fiagro fica de fora."""
+    total: dict[tuple, float] = {}
+    for tk, tipo, pag, bruto, fii in pagamentos:
+        p = _iso_pag(pag)
+        if tipo != "dividendo" or fii or p < "2026-01-01" or not bruto:
+            continue
+        k = (empresa_do_papel(tk), p[:7])
+        total[k] = total.get(k, 0.0) + float(bruto)
+    return {k for k, v in total.items() if v > LIMITE_DIVIDENDO_MES + 1e-9}
+
+
+_NAO_EMPRESA: dict[str, bool] = {}
+
+
+def nao_e_empresa(ticker: str) -> bool:
+    """FII, Fiagro, fundo de infraestrutura, ETF e BDR não entram na regra dos R$ 50 mil (ela é para lucro de empresa)."""
+    tk = (ticker or "").strip().upper()
+    if tk not in _NAO_EMPRESA:
+        try:
+            import imposto
+            _NAO_EMPRESA[tk] = imposto.classificar(tk)["tipo"] not in ("acao", "unit")
+        except Exception:
+            return False
+    return _NAO_EMPRESA[tk]
+
+
+def ir_dividendo(ticker: str, pagamento, acima: set) -> float:
+    return IR_DIVIDENDO_ACIMA if (empresa_do_papel(ticker), _iso_pag(pagamento)[:7]) in acima else 0.0
+
+
+def ir_provento(ticker: str, tipo: str, pagamento, acima: set, fii: bool = False) -> float:
+    """Alíquota retida na fonte de um provento de pessoa física residente: JCP pela data do pagamento, dividendo de
+    empresa acima de R$ 50 mil no mês (2026 em diante) a 10%, o resto isento."""
+    if tipo == "jcp":
+        return ir_jcp(pagamento)
+    if tipo == "dividendo" and not fii:
+        return ir_dividendo(ticker, pagamento, acima)
+    return 0.0
+
+
 def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte_mensal: float = 0.0,
                  reinvestir: bool = True, conn: sqlite3.Connection | None = None) -> dict:
     """Simula comprar em `desde` e segurar até hoje, do jeito que acontece na vida real.
@@ -723,8 +782,8 @@ def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte
             return {"ok": False, "erro": "Sem pregões suficientes depois dessa data."}
         cash_evs = [e for e in eventos if not e.get("futuro") and e["tipo"] in TIPOS_DINHEIRO and e["valor"] and e["data_ex"] > rows[0][0]]
         registro = min((e["data_ex"] for e in eventos if e["tipo"] in TIPOS_DINHEIRO), default=None)
-        reinv = _simular(rows, splits, cash_evs, valor_inicial, aporte_mensal, True)
-        gasto = _simular(rows, splits, cash_evs, valor_inicial, aporte_mensal, False)
+        reinv = _simular(rows, splits, cash_evs, valor_inicial, aporte_mensal, True, ticker)
+        gasto = _simular(rows, splits, cash_evs, valor_inicial, aporte_mensal, False, ticker)
         sim = reinv if reinvestir else gasto
         ini, fim = rows[0][0], rows[-1][0]
 
@@ -780,7 +839,8 @@ def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte
             conn.close()
 
 
-def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, aporte_mensal: float, reinvestir: bool) -> dict:
+def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, aporte_mensal: float, reinvestir: bool,
+             ticker: str = "") -> dict:
     px = {r[0]: r[4] for r in rows}
     datas = [r[0] for r in rows]
     split_dia = dict(splits)
@@ -841,9 +901,11 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
                 caixa_prov += sobra * px[d]
         if d in por_ex:
             qtd = q_seu + q_prov  # quem tinha na data com (último pregão antes da data ex)
+            acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], qtd * float(e["valor"]), nao_e_empresa(ticker))
+                                               for e in por_ex[d])
             for e in por_ex[d]:
                 bruto = qtd * float(e["valor"])
-                liquido = bruto * (1 - ir_jcp(e.get("data_pagamento") or e["data_ex"])) if e["tipo"] == "jcp" else bruto
+                liquido = bruto * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima))
                 recebido += liquido
                 if e["tipo"] in TIPOS_RENDA:
                     a["renda"] += liquido
@@ -874,8 +936,11 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
     um_ano = int((_dt(ult) - timedelta(days=365)).strftime("%Y%m%d"))
     qtd = q_seu + q_prov
     fat_depois = lambda dex: _prod(f for dd, f in splits if dd > dex)
-    renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * ((1 - ir_jcp(e.get("data_pagamento") or e["data_ex"])) if e["tipo"] == "jcp" else 1.0)
-                    for e in cash_evs if e["data_ex"] > um_ano and e["tipo"] in TIPOS_RENDA)
+    evs_12m = [e for e in cash_evs if e["data_ex"] > um_ano and e["tipo"] in TIPOS_RENDA]
+    acima = dividendos_acima_do_limite((ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"],
+                                        qtd * float(e["valor"]) / fat_depois(e["data_ex"]), nao_e_empresa(ticker)) for e in evs_12m)
+    renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * (1 - ir_provento(ticker, e["tipo"], e.get("data_pagamento") or e["data_ex"], acima))
+                    for e in evs_12m)
     nao_reinvestido = 0.0 if reinvestir else recebido
     lista = []
     virou = None
