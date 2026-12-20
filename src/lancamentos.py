@@ -9,11 +9,12 @@ Quem já tinha a posição cadastrada sem histórico ganha, no primeiro lançame
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from db import conectar, agora_iso
 
 EPS = 1e-9
+OBS_INICIAL = "posição inicial (já estava na carteira)"
 
 
 def _posicao_livro(ticker: str, ate: str | None = None) -> dict:
@@ -24,6 +25,265 @@ def _posicao_livro(ticker: str, ate: str | None = None) -> dict:
         return {"qtd": 0.0, "custo": 0.0, "linhas": 0}
     p = imposto.posicao_em(imposto.processar(movs)["posicoes"], ate or date.today().isoformat()).get(ticker) or {}
     return {"qtd": float(p.get("qtd") or 0.0), "custo": float(p.get("custo") or 0.0), "linhas": len(movs)}
+
+
+def _posicao_com(movs: list[dict], ticker: str) -> dict:
+    """Posição de hoje de um papel a partir de uma lista de linhas (com os eventos de quantidade da memória da bolsa)."""
+    import imposto
+    if not movs:
+        return {"qtd": 0.0, "custo": 0.0, "leiloes": 0}
+    try:
+        import livro_eventos
+        completo = livro_eventos.completar(movs)
+    except Exception:
+        completo = movs
+    p = imposto.posicao_em(imposto.processar(completo)["posicoes"], date.today().isoformat()).get(ticker) or {}
+    return {"qtd": float(p.get("qtd") or 0.0), "custo": float(p.get("custo") or 0.0),
+            "leiloes": sum(1 for m in completo if m.get("leilao_fracoes"))}
+
+
+def posicao_inicial_para(ticker: str, desde: str, falta: float, preco_medio: float) -> dict:
+    """As linhas de posição inicial que, depois dos desdobramentos, grupamentos e bonificações entre `desde` e hoje,
+    deixam o livro com exatamente `falta` papéis a mais do que ele já explica, pelo mesmo custo total.
+
+    Quem diz "tenho 200 desde 2019" e passou por um desdobramento de 1 para 2 tinha 100 naquela data: a linha entra
+    com 100. Quando a conta não fecha em número inteiro (bonificação de 10% nunca dá 100 redondo), a maior parte
+    entra na data informada e o que sobra entra no dia seguinte ao último evento, como compra feita depois."""
+    import imposto
+    tk = ticker.upper()
+    hoje = date.today().isoformat()
+    base_movs = [m for m in imposto._movimentos() if str(m["ticker"]).upper() == tk]
+    base = _posicao_com(base_movs, tk)
+    alvo = base["qtd"] + falta
+    custo_alvo = preco_medio * falta
+
+    def linha(dia: str, x: float, px: float, n: int) -> dict:
+        return {"id": -1000 - n, "ticker": tk, "data": dia, "tipo": "compra", "quantidade": x, "preco_unitario": px, "valor_total": x * px}
+
+    def depois(linhas: list[dict]) -> dict:
+        return _posicao_com(base_movs + linhas, tk)
+
+    fator = (depois([linha(desde, 1_000_000.0, 1.0, 0)])["qtd"] - base["qtd"]) / 1_000_000.0
+    if fator <= 0:
+        return {"ok": False, "erro": f"Não consegui refazer a posição de {tk} a partir de {desde[8:10]}/{desde[5:7]}/{desde[:4]}."}
+    x0 = falta / fator
+    partes = None
+    for x in dict.fromkeys((round(x0, 6), float(round(x0)), float(int(x0)), float(int(x0) + 1))):
+        if x > 0 and abs(depois([linha(desde, x, 1.0, 0)])["qtd"] - alvo) <= 1e-6:
+            partes = [(desde, x)]
+            break
+    if partes is None:   # não fecha em número inteiro: o que sobra entra no dia do último evento de quantidade
+        try:
+            import livro_eventos
+            eventos = [e["data"] for e in livro_eventos.eventos_da_bolsa([tk]) if desde < e["data"] <= hoje]
+        except Exception:
+            eventos = []
+        ultimo = max(eventos) if eventos else None
+        if ultimo:   # no dia seguinte ao evento: no mesmo dia a compra casaria com o leilão da fração e viraria day trade
+            dia_seg = date.fromisoformat(ultimo) + timedelta(days=1)
+            while dia_seg.weekday() >= 5:   # não cai em sábado nem domingo
+                dia_seg += timedelta(days=1)
+            ultimo = min(dia_seg.isoformat(), hoje)
+        x = float(int(x0))
+        while ultimo and x >= 1:
+            sobra = alvo - depois([linha(desde, x, 1.0, 0)])["qtd"]
+            if sobra >= -1e-6:
+                cand = [(desde, x)] + ([(ultimo, round(sobra, 6))] if sobra > 1e-6 else [])
+                if abs(depois([linha(d, q, 1.0, i) for i, (d, q) in enumerate(cand)])["qtd"] - alvo) <= 1e-6:
+                    partes = cand
+                    break
+            x -= 1
+    if partes is None:
+        return {"ok": False, "erro": f"{tk} teve grupamento, desdobramento ou bonificação depois de {desde[8:10]}/{desde[5:7]}/{desde[:4]} e a conta não fecha "
+                                     f"em {_num(falta)} hoje. Lance as compras uma a uma, com a quantidade de cada época."}
+    # preço: o custo de hoje (preço médio x quantidade) repartido pelas linhas; a escala acerta o que o leilão de frações tira
+    total_q = sum(q for _, q in partes)
+    px = custo_alvo / total_q if total_q else 0.0
+    custo = depois([linha(d, q, px, i) for i, (d, q) in enumerate(partes)])["custo"] - base["custo"]
+    if custo > 0 and custo_alvo > 0:
+        px *= custo_alvo / custo
+    return {"ok": True, "data": desde, "linhas": [{"data": d, "quantidade": q, "preco": round(px, 6)} for d, q in partes],
+            "quantidade": partes[0][1], "ajustada": len(partes) > 1 or abs(partes[0][1] - falta) > 1e-6, "quantidade_hoje": falta}
+
+
+def preco_no_dia(ticker: str, dia: str) -> dict:
+    """Quanto o papel custava no dia informado, já na medida das ações de hoje: o fechamento daquele pregão dividido
+    pelos desdobramentos, grupamentos e bonificações que vieram depois. Serve para preencher o preço pago no cadastro."""
+    tk = (ticker or "").strip().upper()
+    d0 = (dia or "").strip()[:10]
+    try:
+        date.fromisoformat(d0)
+    except ValueError:
+        return {"ok": False, "erro": "Data inválida."}
+    try:
+        import bolsa_ajuste as ba
+        serie = ba.serie(tk)
+        alvo = int(d0.replace("-", ""))
+        achado = None
+        for d, n in zip(serie["datas"], serie["nominal"]):
+            if int(d) > alvo:
+                break
+            if n:
+                achado = (int(d), float(n))
+        if not achado or alvo - achado[0] > 10000:   # nada até um ano antes: o papel ainda não era negociado
+            return {"ok": True, "ticker": tk, "preco": None}
+        fator = 1.0
+        import livro_eventos
+        for e in livro_eventos.eventos_da_bolsa([tk]):
+            if d0 < e["data"] <= date.today().isoformat():
+                fator *= e["fator"]
+        dp = str(achado[0])
+        return {"ok": True, "ticker": tk, "preco": round(achado[1] / fator, 2) if fator > 0 else round(achado[1], 2),
+                "fechamento": round(achado[1], 2), "pregao": f"{dp[:4]}-{dp[4:6]}-{dp[6:8]}", "ajustado": abs(fator - 1.0) > 1e-9}
+    except Exception:
+        return {"ok": True, "ticker": tk, "preco": None}
+
+
+def informar_datas(datas: dict, db_path: str | None = None) -> dict:
+    """Recebe {papel: data} e grava a posição inicial de cada um. Devolve o que entrou, o que falhou e os avisos."""
+    feitos, erros, avisos = [], [], []
+    for tk, d in (datas or {}).items():
+        if not str(d or "").strip():
+            continue
+        r = registrar_inicial(str(tk), str(d), db_path=db_path)
+        if r.get("ok"):
+            feitos.append(r["ticker"])
+            if r.get("aviso"):
+                avisos.append(r["aviso"])
+        else:
+            erros.append(f"{r.get('ticker') or tk}: {r.get('erro')}")
+    return {"ok": bool(feitos) or not erros, "feitos": feitos, "erros": erros, "avisos": avisos, "faltam": sem_data(db_path)}
+
+
+def sem_data(db_path: str | None = None) -> list[dict]:
+    """Papéis da carteira que o livro não explica: foram digitados sem dizer desde quando a pessoa os tem.
+    Sem essa data, proventos e imposto não sabem o que ela tinha em cada data-com. Exemplos e renda fixa ficam de fora."""
+    import imposto
+    with conectar(db_path) as conn:
+        ativos = conn.execute("SELECT ticker, nome, quantidade, preco_medio, criado_em FROM ativos "
+                              "WHERE classe != 'renda_fixa' AND COALESCE(exemplo, 0) = 0 ORDER BY ticker, id").fetchall()
+    if not ativos:
+        return []
+    movs = imposto._movimentos_completos()
+    livro = imposto.posicao_em(imposto.processar(movs)["posicoes"], date.today().isoformat()) if movs else {}
+    out, vistos = [], set()
+    for a in ativos:
+        tk = str(a["ticker"]).upper()
+        if tk in vistos:
+            continue
+        vistos.add(tk)
+        qtd = float(a["quantidade"] or 0.0)
+        falta = qtd - float((livro.get(tk) or {}).get("qtd") or 0.0)
+        if falta > 1e-6:
+            out.append({"ticker": tk, "nome": a["nome"] or tk, "quantidade": round(falta, 6), "na_carteira": qtd,
+                        "preco_medio": float(a["preco_medio"] or 0.0), "cadastrado_em": (a["criado_em"] or "")[:10]})
+    return out
+
+
+def registrar_inicial(ticker: str, desde: str, db_path: str | None = None) -> dict:
+    """Grava no livro, com a data que a pessoa informou, a posição que já está na carteira e o livro não explica."""
+    from dividendos import registrar_movimentacao
+    tk = (ticker or "").strip().upper()
+    d0 = (desde or "").strip()[:10]
+    try:
+        date.fromisoformat(d0)
+    except ValueError:
+        return {"ok": False, "ticker": tk, "erro": "Informe a data em que você comprou."}
+    if d0 > date.today().isoformat():
+        return {"ok": False, "ticker": tk, "erro": "A data não pode ser no futuro."}
+    with conectar(db_path) as conn:
+        a = _ativo(conn, tk)
+    if not a:
+        return {"ok": False, "ticker": tk, "erro": f"{tk} não está na carteira."}
+    falta = float(a["quantidade"] or 0.0) - _posicao_livro(tk)["qtd"]
+    if falta <= 1e-6:
+        return {"ok": True, "ticker": tk, "ja_estava": True}
+    ini = posicao_inicial_para(tk, d0, falta, float(a["preco_medio"] or 0.0))
+    if not ini.get("ok"):
+        return {**ini, "ticker": tk}
+    r = {}
+    for i, ln in enumerate(ini["linhas"]):
+        r = registrar_movimentacao(tk, ln["data"], "compra", ln["quantidade"], ln["preco"], observacao=_obs_inicial(ini, i), db_path=db_path)
+        if not r.get("ok"):
+            return {**r, "ticker": tk}
+    _invalidar()
+    out = {"ok": True, "ticker": tk, "id": r.get("id"), "desde": d0, "quantidade": ini["quantidade"]}
+    if ini["ajustada"]:
+        out["aviso"] = _aviso_ajuste(tk, d0, falta, ini)
+    return out
+
+
+def ja_na_carteira(ticker: str, db_path: str | None = None):
+    """A posição que a pessoa já tem deste papel (carteira de exemplo e renda fixa não contam), ou None."""
+    with conectar(db_path) as conn:
+        return conn.execute("SELECT id, ticker, quantidade, preco_medio FROM ativos WHERE UPPER(ticker) = ? AND classe != 'renda_fixa' "
+                            "AND COALESCE(exemplo, 0) = 0 ORDER BY id LIMIT 1", ((ticker or "").strip().upper(),)).fetchone()
+
+
+def somar_na_posicao(ticker: str, quantidade: float, preco: float, desde: str = "", db_path: str | None = None) -> dict:
+    """Quem adiciona um papel que já está na carteira não ganha uma segunda linha: a quantidade soma na posição e o
+    preço médio é refeito. Com a data, o lote novo entra no histórico a partir dela (é assim que se registra quem
+    comprou em mais de uma data); sem a data, o lote fica na carteira e o card "Faltam as datas" pede a data dele."""
+    from dividendos import registrar_movimentacao
+    tk = (ticker or "").strip().upper()
+    a = ja_na_carteira(tk, db_path)
+    if not a:
+        return {"ok": False, "ticker": tk, "erro": f"{tk} não está na carteira."}
+    try:
+        n, px = float(quantidade), float(preco or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "ticker": tk, "erro": "Quantidade e preço precisam ser números."}
+    if n <= 0 or px < 0:
+        return {"ok": False, "ticker": tk, "erro": "A quantidade precisa ser maior que zero."}
+    q0, pm0 = float(a["quantidade"] or 0.0), float(a["preco_medio"] or 0.0)
+    sem_data_antes = q0 - _posicao_livro(tk)["qtd"]   # o que já estava na carteira e ainda não tem data
+    d0 = (desde or "").strip()[:10]
+    aviso = ""
+    if d0:
+        try:
+            date.fromisoformat(d0)
+        except ValueError:
+            return {"ok": False, "ticker": tk, "erro": "Informe a data em que você comprou."}
+        if d0 > date.today().isoformat():
+            return {"ok": False, "ticker": tk, "erro": "A data não pode ser no futuro."}
+        ini = posicao_inicial_para(tk, d0, n, px)
+        if not ini.get("ok"):
+            return {**ini, "ticker": tk}
+        for i, ln in enumerate(ini["linhas"]):
+            r = registrar_movimentacao(tk, ln["data"], "compra", ln["quantidade"], ln["preco"], observacao=_obs_inicial(ini, i), db_path=db_path)
+            if not r.get("ok"):
+                return {**r, "ticker": tk}
+        if ini["ajustada"]:
+            aviso = _aviso_ajuste(tk, d0, n, ini)
+    q1 = q0 + n
+    pm1 = round((q0 * pm0 + n * px) / q1, 6) if q1 else 0.0
+    with conectar(db_path) as conn:
+        conn.execute("UPDATE ativos SET quantidade = ?, preco_medio = ? WHERE id = ?", (q1, pm1, a["id"]))
+    _invalidar()
+    falta = (sem_data_antes if sem_data_antes > 1e-6 else 0.0) + (0.0 if d0 else n)
+    return {"ok": True, "ticker": tk, "somou": True, "antes": q0, "quantidade": q1, "preco_medio": pm1, "aviso": aviso,
+            "sem_data": round(falta, 6)}
+
+
+def _obs_inicial(ini: dict, i: int) -> str:
+    """O que fica escrito na linha do histórico. Quando a quantidade foi refeita para a época, a linha diz por quê:
+    o aviso da tela some em segundos, e quem abrir o histórico meses depois precisa entender o número que está lá."""
+    if not ini.get("ajustada"):
+        return OBS_INICIAL
+    if i == 0:
+        return (f"{OBS_INICIAL}: eram {_num(ini['quantidade'])} nesta data, antes de desdobramento, grupamento ou bonificação; "
+                f"hoje são {_num(ini['quantidade_hoje'])}")
+    return f"{OBS_INICIAL}: o que sobrou da conta da bonificação, lançado como compra no dia seguinte a ela"
+
+
+def _aviso_ajuste(tk: str, d0: str, falta: float, ini: dict) -> str:
+    br = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}"
+    txt = (f"{tk}: entre {br(d0)} e hoje o papel teve desdobramento, grupamento ou bonificação. "
+           f"Suas {_num(falta)} de hoje eram {_num(ini['quantidade'])} naquela data, e é assim que entraram no histórico.")
+    if len(ini["linhas"]) > 1:
+        s2 = ini["linhas"][1]
+        txt += f" As {_num(s2['quantidade'])} que a conta não explica entraram como compra em {br(s2['data'])}."
+    return txt
 
 
 def _resultado_vendas(ticker: str, dia: str) -> float:
@@ -145,16 +405,18 @@ def lancar(ticker: str, tipo: str, data: str, quantidade: float, preco: float, d
             return {"ok": False, "erro": "Informe desde quando você tem a posição atual."}
         if d0 > dia:
             return {"ok": False, "erro": f"A posição que você já tinha começa em {d0[8:10]}/{d0[5:7]}/{d0[:4]}; a operação não pode ser antes disso."}
-        inicial = {"data": d0, "quantidade": falta, "preco": float(a["preco_medio"])}
+        inicial = posicao_inicial_para(tk, d0, falta, float(a["preco_medio"]))
+        if not inicial.get("ok"):
+            return inicial
 
     if tipo == "venda":
-        disponivel = _posicao_livro(tk, dia)["qtd"] + (inicial["quantidade"] if inicial else 0.0)
+        disponivel = _posicao_livro(tk, dia)["qtd"] + (inicial["quantidade_hoje"] if inicial else 0.0)
         if qtd - disponivel > 1e-6:
             return {"ok": False, "erro": f"Em {dia[8:10]}/{dia[5:7]}/{dia[:4]} você tinha {_num(disponivel)} de {tk}. Não dá para vender {_num(qtd)}."}
 
     if inicial:
-        registrar_movimentacao(tk, inicial["data"], "compra", inicial["quantidade"], inicial["preco"],
-                               observacao="posição inicial (já estava na carteira)", db_path=db_path)
+        for i, ln in enumerate(inicial["linhas"]):
+            registrar_movimentacao(tk, ln["data"], "compra", ln["quantidade"], ln["preco"], observacao=_obs_inicial(inicial, i), db_path=db_path)
     apurado_antes = _resultado_vendas(tk, dia)
     r = registrar_movimentacao(tk, dia, tipo, qtd, px, db_path=db_path)
     if not r.get("ok"):

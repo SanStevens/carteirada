@@ -170,6 +170,48 @@
   const num = (v) => Number(String(v ?? "").replace(/\./g, (m, i, t) => (t.includes(",") ? "" : m)).replace(",", ".")) || 0;
   const alternador = (opcoes, ativo) => `<div class="lc-tipo" role="group">${opcoes.map(([v, t]) => `<button type="button" data-lc="${v}" class="${v === ativo ? "active" : ""}" aria-pressed="${v === ativo}">${t}</button>`).join("")}</div>`;
 
+  /* Papéis digitados sem dizer desde quando a pessoa os tem. Sem a data, proventos e imposto não sabem o que ela
+     tinha em cada data-com. O card aparece em Proventos e em Imposto; o botão abre a gaveta com uma data por papel. */
+  const FaltamDatas = {
+    itens: [],
+    async carregar() {
+      try { const r = await (await fetch("/api/carteira/sem-data", { cache: "no-store" })).json(); this.itens = r.ok ? r.itens : []; } catch (_) { this.itens = []; }
+      return this.itens;
+    },
+    cardHtml(frase) {
+      const it = this.itens;
+      if (!it.length) return "";
+      return `<div class="card fd-card"><div class="card-head-row"><div><h3>${it.length === 1 ? "Falta a data de 1 papel" : `Faltam as datas de ${it.length} papéis`}</h3>
+          <p class="muted">${frase}</p></div>
+          <div class="card-acoes"><button type="button" class="pill-btn pill-orange" data-fd-abrir>Informar as datas</button></div></div>
+        <div class="fd-papeis">${it.map((x) => `<span>${e(x.ticker)}</span>`).join("")}</div></div>`;
+    },
+    abrir(aoSalvar) {
+      const it = this.itens, hoje = hojeISO();
+      if (!it.length) return;
+      window.abrirGaveta({
+        titulo: "Desde quando você tem",
+        ajuda: "Diga a data da compra de cada papel. Dali em diante os proventos e o imposto contam a posição. Se você comprou em várias datas, use a primeira, ou importe o extrato da B3 em Compras e vendas para a conta ficar exata.",
+        campos: it.map((x) => `<label class="fd-linha"><span><b>${e(x.ticker)}</b><small>${qtd(x.quantidade)} ${x.quantidade === 1 ? "unidade" : "unidades"} a ${brl(x.preco_medio)}</small></span>
+          <input type="date" name="d_${e(x.ticker)}" max="${hoje}"></label>`).join(""),
+        enviar: "Salvar datas",
+        aoEnviar: async (v, dlg) => {
+          const datas = {};
+          Object.entries(v).forEach(([k, val]) => { if (k.startsWith("d_") && val) datas[k.slice(2)] = val; });
+          if (!Object.keys(datas).length) { dlg.erro("Informe a data de pelo menos um papel."); return false; }
+          const r = await post("/api/carteira/datas", { datas });
+          if (!r.feitos?.length) { dlg.erro((r.erros || []).join(" ") || "Não deu para salvar."); return false; }
+          this.itens = r.faltam || [];
+          window.toast?.(`${r.feitos.length === 1 ? "Data de " + r.feitos[0] + " salva" : "Datas de " + r.feitos.length + " papéis salvas"}. Proventos e imposto já contam ${r.feitos.length === 1 ? "esse papel" : "esses papéis"}.`, "ok");
+          [...(r.avisos || []), ...(r.erros || [])].forEach((a) => window.toast?.(a, "info", 12000));
+          carregar(); carregarEstado?.();
+          aoSalvar?.(r);
+        },
+      });
+    },
+  };
+  window.FaltamDatas = FaltamDatas;
+
   function removerDaCarteira(d, p) {
     const rem = d.querySelector("[data-ce-remover]");
     if (!rem) return;
@@ -192,8 +234,8 @@
     const q0 = Number(S.carteira.quantidade) || 0, pm0 = Number(S.carteira.preco_medio) || 0, hoje = hojeISO();
     const historico = () => S.movimentacoes.length
       ? `<ul class="lc-linhas">${S.movimentacoes.map((m) => `<li><span class="num">${dataBR(m.data)}</span><span class="mov-tipo ${m.tipo === "venda" ? "venda" : m.tipo === "compra" ? "compra" : ""}">${e(m.tipo)}</span>
-          <span class="num lc-q">${qtd(m.quantidade)} × ${brl(m.preco_unitario)}${m.observacao ? `<small>${e(m.observacao)}</small>` : ""}</span>
-          <button type="button" class="link-btn mov-apagar" data-lc-apagar="${m.id}">apagar</button></li>`).join("")}</ul>`
+          <span class="num lc-q">${qtd(m.quantidade)} × ${brl(m.preco_unitario)}${m.observacao && !/^posição inicial/.test(m.observacao) ? `<small>${e(m.observacao)}</small>` : ""}</span>
+          <button type="button" class="link-btn mov-apagar" data-lc-apagar="${m.id}">apagar</button>${/^posição inicial/.test(m.observacao || "") ? `<small class="lc-nota">${e(m.observacao)}</small>` : ""}</li>`).join("")}</ul>`
       : `<p class="muted lc-vazio">Nenhum lançamento ainda. As ${qtd(q0)} que já estão na carteira entram no histórico como posição inicial junto com o primeiro lançamento.</p>`;
     const campos = `<input type="hidden" name="ticker" value="${e(p.ticker)}"><input type="hidden" name="tipo" value="${tipo}">
       ${alternador([["compra", "Comprei"], ["venda", "Vendi"]], tipo)}

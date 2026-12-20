@@ -233,15 +233,22 @@ class TestMotor(Base):
             ("BBSE3", "BB Seguridade", "acao", 100, 16.0), ("SEMX3", "Sem dados", "acao", 10, 5.0), ("LFT", "Tesouro", "renda_fixa", 1, 100)])
         p.commit(); p.close()
         r = renda_da_carteira(hoje)
-        # 12 meses: 100 de dividendo + 42,50 de JCP líquido (data ex já passou)
-        self.assertAlmostEqual(r["renda_12m"], 142.5)
-        self.assertAlmostEqual(r["yield_on_cost"], round(142.5 / 1600 * 100, 2))
+        # 12 meses: 100 de dividendo + 41,25 de JCP líquido (data ex já passou; pago de 2026 em diante retém 17,5%)
+        self.assertAlmostEqual(r["renda_12m"], 141.25)
+        self.assertAlmostEqual(r["yield_on_cost"], round(141.25 / 1600 * 100, 2))
         self.assertEqual(r["sem_dados"], ["SEMX3"])
         self.assertEqual(len(r["proximos"]), 1)
-        self.assertAlmostEqual(r["proximos"][0]["valor"], 42.5)
-        self.assertAlmostEqual(r["a_receber_total"], 42.5)
+        self.assertAlmostEqual(r["proximos"][0]["valor"], 41.25)
+        self.assertAlmostEqual(r["a_receber_total"], 41.25)
         self.assertEqual(len(r["meses"]), 12)
         self.assertAlmostEqual(sum(m["valor"] for m in r["meses"]), 100.0)
+
+    def test_retencao_do_jcp_segue_a_data_do_pagamento(self):
+        self.assertEqual(ba.ir_jcp(20251230), 0.15)
+        self.assertEqual(ba.ir_jcp("2025-12-30"), 0.15)
+        self.assertEqual(ba.ir_jcp(20260102), 0.175)
+        self.assertEqual(ba.ir_jcp("2026-01-02"), 0.175)
+        self.assertEqual(ba.ir_jcp(None), 0.15)
 
     def test_sucessao_liga_ticker_antigo_e_vira_desdobramento(self):
         import bolsa_sucessoes as bs

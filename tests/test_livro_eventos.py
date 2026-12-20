@@ -42,8 +42,20 @@ class TestLivroEventos(unittest.TestCase):
         out = le.completar(movs, eventos=ev, preco=lambda *a: 9.0, hoje=date(2026, 1, 1))
         sint = [m for m in out if m.get("sintetico")]
         self.assertEqual(sint[0]["tipo"], "bonificacao")
-        self.assertEqual(sint[0]["quantidade"], 10.0)
+        self.assertAlmostEqual(sint[0]["quantidade"], 10.5)   # entra com a fração, que o leilão tira logo em seguida
         self.assertAlmostEqual(sint[1]["quantidade"], 0.5)
+        import imposto
+        pos = imposto.posicao_em(imposto.processar(out)["posicoes"], "2026-01-01")["ITSA4"]
+        self.assertAlmostEqual(pos["qtd"], 115.0)             # 105 + 10 inteiras: a fração virou dinheiro, não meia ação a menos
+
+    def test_bonificacao_sem_preco_para_o_leilao_entra_so_com_as_inteiras(self):
+        movs = [mv("ITSA4", "2025-01-10", "compra", 105, 10, 1)]
+        ev = [{"ticker": "ITSA4", "tipo": "bonificacao", "data": "2025-12-01", "fator": 1.10, "proporcao": "10%", "fonte": "fundamentus"}]
+        out = le.completar(movs, eventos=ev, preco=lambda *a: None, hoje=date(2026, 1, 1))
+        sint = [m for m in out if m.get("sintetico")]
+        self.assertEqual([(m["tipo"], m["quantidade"]) for m in sint], [("bonificacao", 10.0)])
+        import imposto
+        self.assertAlmostEqual(imposto.posicao_em(imposto.processar(out)["posicoes"], "2026-01-01")["ITSA4"]["qtd"], 115.0)
 
 
 if __name__ == "__main__":

@@ -154,6 +154,9 @@ def calcular_tributacao_provento(
     if tp == "jcp":
         if jur in ("JTF", "PARAISO_FISCAL"):
             return {"aliquota": 0.25, "aliquota_pct": 25.0, "regra": "BR_JCP_JTF_25", "observacao": "JCP pago a residente em jurisdição de tributação favorecida (25%)."}
+        if dt >= "2026-01-01" or (not dt and ano >= 2026):   # vale a data do pagamento ou crédito, não a da apuração
+            return {"aliquota": 0.175, "aliquota_pct": 17.5, "regra": "BR_JCP_LC_224_17_5",
+                    "observacao": "JCP pago a partir de 2026 tem IRRF de 17,5% (Lei Complementar 224/2025)."}
         return {"aliquota": 0.15, "aliquota_pct": 15.0, "regra": "BR_JCP_LEI_9249_15", "observacao": "JCP sujeito a IRRF de 15% (Lei 9.249/1995)."}
 
     if tp in ("rendimento_fii", "rendimento_fiagro"):
@@ -225,6 +228,37 @@ def _cambio_historico_em(data_ref: str, db_path: str | None = None) -> float | N
     return None
 
 
+_LIVRO_MEMO: dict = {}
+
+
+def _livro_do_papel(tk: str, db_path: str | None = None) -> list[dict]:
+    """Linhas do livro de um papel, em ordem, já com os eventos de quantidade que o extrato não traz
+    (a mesma lista que o imposto usa, para as duas telas contarem a mesma quantidade em cada data-com)."""
+    with conectar(db_path) as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, ticker, data, tipo, quantidade, preco_unitario, valor_total FROM movimentacoes WHERE UPPER(ticker) = ? ORDER BY data ASC, id ASC",
+            (tk,),
+        ).fetchall()]
+    if not rows:
+        return []
+    assinatura = (len(rows), rows[-1]["id"], round(sum(float(r["quantidade"] or 0) for r in rows), 6), date.today().isoformat())
+    chave = (db_path or "", tk)
+    memo = _LIVRO_MEMO.get(chave)
+    if memo and memo[0] == assinatura:
+        return memo[1]
+    try:
+        import livro_eventos
+        completo = livro_eventos.completar([{**r, "ticker": tk} for r in rows])
+        ordem = {"grupamento": 0, "desdobramento": 0, "bonificacao": 0}
+        completo = sorted(completo, key=lambda m: ((m["data"] or "")[:10], ordem.get(m["tipo"], 1), m.get("id") or 0))
+    except Exception:
+        completo = rows
+    if len(_LIVRO_MEMO) > 400:
+        _LIVRO_MEMO.clear()
+    _LIVRO_MEMO[chave] = (assinatura, completo)
+    return completo
+
+
 def calcular_quantidade_elegivel(
     ticker: str,
     data_com: str | None = None,
@@ -246,14 +280,14 @@ def calcular_quantidade_elegivel(
     if not d_com and not d_ex:
         return None, "HISTORICO_INSUFICIENTE"
 
-    with conectar(db_path) as conn:
-        rows = conn.execute(
-            "SELECT data, tipo, quantidade FROM movimentacoes WHERE UPPER(ticker) = ? ORDER BY data ASC, id ASC",
-            (tk,),
-        ).fetchall()
+    rows = _livro_do_papel(tk, db_path)
     if not rows:
         return None, "HISTORICO_INSUFICIENTE"
+    return _quantidade_em(rows, d_com, d_ex)
 
+
+def _quantidade_em(rows: list[dict], d_com: str, d_ex: str) -> tuple[float, str]:
+    """Quantidade que as linhas do livro dão na data-com (ou no dia antes da data ex, quando a data-com não foi publicada)."""
     qtd = 0.0
     for r in rows:
         d_mov = (r["data"] or "")[:10]
@@ -456,7 +490,8 @@ def recalcular_elegibilidade_proventos(ticker: str = "", db_path: str | None = N
     """Recalcula `quantidade_elegivel` e `status_direito` dos proventos a partir de `movimentacoes`."""
     tk_u = ticker.strip().upper()
     with conectar(db_path) as conn:
-        q = "SELECT id, ticker, data_com, data_ex, valor_por_ativo, aliquota_ir_pct FROM proventos WHERE status != 'CANCELADO'"
+        q = ("SELECT id, ticker, tipo_evento, data_com, data_ex, data_pagamento, valor_por_ativo, aliquota_ir_pct, regra_tributaria "
+             "FROM proventos WHERE status != 'CANCELADO'")
         params = []
         if tk_u:
             q += " AND UPPER(ticker) = ?"
@@ -467,6 +502,11 @@ def recalcular_elegibilidade_proventos(ticker: str = "", db_path: str | None = N
         qtd, modo = calcular_quantidade_elegivel(r["ticker"], data_com=r["data_com"], data_ex=r["data_ex"], db_path=db_path)
         st_dir = "DIREITO_CONFIRMADO" if modo == "REAL_MOVIMENTACOES" else ("DIREITO_ESTIMADO" if modo == "DIREITO_ESTIMADO" else "HISTORICO_INSUFICIENTE")
         aliq = (float(r["aliquota_ir_pct"]) / 100.0) if r["aliquota_ir_pct"] is not None else 0.0
+        if (r["tipo_evento"] == "jcp" and (r["regra_tributaria"] or "") in ("", "BR_JCP_LEI_9249_15")
+                and (r["data_pagamento"] or r["data_com"] or r["data_ex"] or "")[:10] >= "2026-01-01"):
+            aliq = 0.175   # linha gravada pela regra antiga: JCP pago de 2026 em diante retém 17,5%
+            with conectar(db_path) as conn:
+                conn.execute("UPDATE proventos SET aliquota_ir_pct = 17.5, regra_tributaria = 'BR_JCP_LC_224_17_5' WHERE id = ?", (r["id"],))
         base = qtd if qtd is not None else 1.0
         bruto = round(float(r["valor_por_ativo"]) * base, 4)
         ir = round(bruto * aliq, 4)
@@ -613,6 +653,47 @@ def _eventos_fundamentus_carteira(conn) -> tuple[list[dict], dict[str, str]]:
     return out, inicio
 
 
+FONTE_RESERVA = "Memória da bolsa (Yahoo)"
+
+
+def _eventos_reserva_carteira(inicio: dict[str, str]) -> tuple[list[dict], set[str]]:
+    """Proventos que só o Yahoo tem, escolhidos pela mesma regra da memória da bolsa (a lista que o card da carteira
+    e o Imposto usam): entram onde o Fundamentus não tem nada perto, antes do primeiro registro dele ou depois do
+    último (Fiagro e FII que ele parou de atualizar). O Yahoo publica só a data ex; a data do pagamento vem estimada
+    pelo prazo típico do papel. Devolve os eventos e os papéis que a memória conhece."""
+    out: list[dict] = []
+    vistos: set[str] = set()
+    try:
+        import bolsa_ajuste as ba
+        import bolsa_historica as bh
+        if not os.path.exists(bh.caminho_banco()):
+            return out, vistos
+        bc = bh.conectar()
+    except Exception:
+        return out, vistos
+    try:
+        for tk, ini in inicio.items():
+            try:
+                serie = ba.serie(tk, conn=bc)
+            except Exception:
+                continue
+            if not serie.get("ok"):
+                continue
+            vistos.add(tk)
+            for e in serie.get("eventos") or []:
+                if e.get("fonte") != "yahoo_div" or e.get("tipo") not in ("dividendo", "jcp", "rendimento") or not e.get("valor"):
+                    continue
+                d_ex = _iso_int(e.get("data_ex"))
+                if not d_ex or d_ex < ini:
+                    continue
+                # sem prazo típico para estimar, vale a data ex (é como o card da carteira e o Imposto contam)
+                out.append({"ticker": tk, "tipo": e["tipo"], "data_ex": d_ex, "data_pagamento": _iso_int(e.get("data_pagamento")) or d_ex,
+                            "valor": float(e["valor"]), "estimado": bool(e.get("pagamento_estimado")) or not e.get("data_pagamento")})
+    finally:
+        bc.close()
+    return out, vistos
+
+
 def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
     """Importa proventos preservando a semântica de cada fonte.
     1) Fundamentus (memória da bolsa): data-com, data-ex e pagamento publicados. Pagamento com data já
@@ -631,12 +712,22 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
     hoje = date.today().isoformat()
     salvos = 0
     ex_fund: dict[str, list[date]] = {}
-    for e in fund:
+    # Dois pagamentos do mesmo tipo nas mesmas datas (a empresa paga dois JCP no mesmo dia, de valores diferentes) são
+    # dois proventos: cada um entra como uma parcela. Sem isso o segundo regravava o primeiro e a aba perdia um deles.
+    parcelas: dict[tuple, int] = {}
+
+    def _parcela(tk: str, tp: str, e: dict) -> int:
+        k = (tk, tp, e.get("data_com") or "", e.get("data_ex") or "", e.get("data_pagamento") or "")
+        parcelas[k] = parcelas.get(k, 0) + 1
+        return parcelas[k]
+
+    for e in sorted(fund, key=lambda x: (x["ticker"], x["data_ex"] or "", x["tipo"], x["valor"])):
         tk = e["ticker"].upper()
         cls = classes.get(tk, "fii" if tk.endswith("11") and e["tipo"] == "rendimento" else "acao_br")
         tp = "rendimento_fii" if (cls == "fii" or e["tipo"] == "rendimento") else e["tipo"]
         pago = bool(e["data_pagamento"] and e["data_pagamento"] <= hoje)
         r = registrar_provento(
+            parcela=_parcela(tk, tp, e),
             ticker=tk, tipo_evento=tp, valor_por_ativo=e["valor"],
             data_com=e["data_com"], data_ex=e["data_ex"], data_pagamento=e["data_pagamento"],
             status="PAGO" if pago else "PAGAMENTO_ANUNCIADO",
@@ -648,9 +739,39 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
         if e["data_ex"]:
             ex_fund.setdefault(tk, []).append(date.fromisoformat(e["data_ex"]))
 
+    # Reserva do Yahoo pela memória da bolsa: cobre o que vem depois do último registro do Fundamentus. Antes, bastava
+    # o Fundamentus ter um provento antigo do papel para o Yahoo inteiro ser descartado, e um Fiagro que ele parou de
+    # atualizar sumia da aba (o card da carteira e o Imposto, que leem a memória, continuavam contando).
+    reserva, pela_memoria = _eventos_reserva_carteira(inicio)
+    querem: set[tuple[str, str]] = set()
+    for e in sorted(reserva, key=lambda x: (x["ticker"], x["data_ex"], x["tipo"], x["valor"])):
+        tk = e["ticker"]
+        cls = classes.get(tk, "fii" if tk.endswith("11") and e["tipo"] == "rendimento" else "acao_br")
+        tp = "rendimento_fii" if (cls == "fii" or e["tipo"] == "rendimento") else e["tipo"]
+        pago = bool(e["data_pagamento"] and e["data_pagamento"] <= hoje)
+        r = registrar_provento(
+            parcela=_parcela(tk, tp, {"data_ex": e["data_ex"], "data_pagamento": e["data_pagamento"]}),
+            ticker=tk, tipo_evento=tp, valor_por_ativo=e["valor"],
+            data_com=None, data_ex=e["data_ex"], data_pagamento=e["data_pagamento"] or None,
+            status="PAGO" if pago else "PAGAMENTO_ANUNCIADO",
+            evidencia_pagamento=("Yahoo publica só a data ex; pagamento estimado pelo prazo típico do papel" if pago and e["estimado"] else ""),
+            fonte=FONTE_RESERVA, fonte_data_ex="Yahoo",
+            fonte_data_pagamento=("estimada pelo prazo típico do papel" if e["estimado"] else ""), db_path=db_path,
+        )
+        if r.get("ok"):
+            salvos += 1
+        querem.add((tk, e["data_ex"]))
+    if pela_memoria:
+        # o que entrou pela reserva e deixou de valer (o Fundamentus passou a ter o provento) sai: é dado derivado
+        with conectar(db_path) as conn:
+            for r in conn.execute("SELECT id, ticker, data_ex FROM proventos WHERE fonte = ?", (FONTE_RESERVA,)).fetchall():
+                if r["ticker"].upper() in pela_memoria and (r["ticker"].upper(), (r["data_ex"] or "")[:10]) not in querem:
+                    conn.execute("DELETE FROM proventos WHERE id = ?", (r["id"],))
+
     def _coberto(tk: str, d_ex: str) -> bool:
-        """Fundamentus já cobre o ativo, ou o evento é anterior à primeira compra (não é da carteira)."""
-        if tk in ex_fund:
+        """A memória da bolsa já cuida do ativo (Fundamentus e reserva do Yahoo), ou o evento é anterior à primeira
+        compra (não é da carteira)."""
+        if tk in ex_fund or tk in pela_memoria:
             return True
         ini = inicio.get(tk)
         return bool(ini and str(d_ex or "")[:10] < ini)
@@ -694,6 +815,32 @@ def sincronizar_proventos_de_eventos(db_path: str | None = None) -> int:
 # CENTRAL DE DIVIDENDOS (DASHBOARD + SÉRIES HISTÓRICAS)
 # ============================================================================
 
+def _fator_qtd_depois(tk: str, dia: str, memo: dict) -> float:
+    """Por quanto os desdobramentos, grupamentos e bonificações posteriores a `dia` multiplicaram a quantidade do papel."""
+    if tk not in memo:
+        memo[tk] = []
+        try:
+            import bolsa_ajuste as ba
+            import bolsa_historica as bh
+            if os.path.exists(bh.caminho_banco()):
+                bc = bh.conectar()
+                try:
+                    serie = ba.serie(tk, conn=bc)
+                finally:
+                    bc.close()
+                if serie.get("ok"):
+                    memo[tk] = [(_iso_int(e["data_ex"]), float(e["fator"])) for e in serie.get("eventos") or []
+                                if not e.get("futuro") and e.get("tipo") in ("desdobramento", "grupamento", "bonificacao") and e.get("fator")]
+        except Exception:
+            memo[tk] = []
+    f = 1.0
+    d = (dia or "")[:10]
+    for dex, fator in memo[tk]:
+        if d and dex and dex > d and fator > 0:
+            f *= fator
+    return f or 1.0
+
+
 def dashboard_dividendos(db_path: str | None = None) -> dict:
     """Consolida os 18 indicadores da Central de Dividendos separando real vs simulação."""
     cart = consolidar_carteira(db_path=db_path)
@@ -726,6 +873,13 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
     nao_ordinarios_total = 0.0
     sem_cambio_qtd = 0
     usou_simulacao_qtd = False
+    estimado_ano = 0.0            # parte do recebido no ano contada com a quantidade de hoje (papel sem data no livro)
+    estimados: set[str] = set()
+    recebidos_12m_carteira = 0.0  # só dos papéis que ainda estão na carteira: é o que entra no rendimento sobre o valor atual
+    with conectar(db_path) as conn:
+        no_livro = {str(r[0]).upper() for r in conn.execute("SELECT DISTINCT ticker FROM movimentacoes")}
+    livros: dict[str, list[dict]] = {}
+    fatores_qtd: dict[str, list] = {}
     bruto = {"ano": 0.0, "mes": 0.0, "12m": 0.0, "total": 0.0, "anunciados": 0.0}   # os mesmos recortes, antes do imposto
 
     por_empresa: dict[str, float] = {}
@@ -739,26 +893,36 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
     for r in rows:
         d = dict(r)
         tk = d["ticker"].upper()
-        if tk not in itens_map:
-            continue
-        it = itens_map[tk]
+        it = itens_map.get(tk)
+        fora_da_carteira = it is None
+        if fora_da_carteira:
+            if tk not in no_livro:
+                continue
+            it = {}
         tp = d["tipo_evento"]
         d_pag = (d["data_pagamento"] or d["data_com"] or "")[:10]
 
         # Quantidade elegivel: prioriza movimentacoes reais; se ausente, sinaliza historico insuficiente
-        qtd_el = d["quantidade_elegivel"]
-        if qtd_el is None:
-            qtd_mov, modo_q = calcular_quantidade_elegivel(tk, data_com=d.get("data_com"), data_ex=d.get("data_ex"), db_path=db_path)
-            if qtd_mov is not None:
-                qtd_el = qtd_mov
-            else:
-                qtd_el = float(it.get("quantidade") or 0.0)
+        estimado = False
+        if tk in no_livro:   # sempre pelo livro: é a mesma conta do imposto
+            if tk not in livros:
+                livros[tk] = _livro_do_papel(tk, db_path)
+            dc_, dx_ = (d.get("data_com") or "").strip()[:10], (d.get("data_ex") or "").strip()[:10]
+            qtd_el = _quantidade_em(livros[tk], dc_, dx_)[0] if (dc_ or dx_) and livros[tk] else (d["quantidade_elegivel"] or 0.0)
+        else:
+            qtd_el = d["quantidade_elegivel"]
+            if qtd_el is None:
+                # estimativa com a posição de hoje, levada para a medida da época: quem tem 120 depois de uma bonificação
+                # de 10% tinha 109 antes dela (a mesma conta do card da carteira, para as duas telas darem o mesmo valor)
+                qtd_el = float(it.get("quantidade") or 0.0) / _fator_qtd_depois(tk, d.get("data_ex") or d.get("data_com") or "", fatores_qtd)
                 usou_simulacao_qtd = True
+                estimado = True
 
         if qtd_el <= 0:
             continue
 
-        aliq = (float(d["aliquota_ir_pct"]) / 100.0) if d.get("aliquota_ir_pct") is not None else _aliquota_ir(
+        regra_antiga_jcp = tp == "jcp" and (d.get("regra_tributaria") or "") in ("", "BR_JCP_LEI_9249_15") and d_pag >= "2026-01-01"
+        aliq = (float(d["aliquota_ir_pct"]) / 100.0) if d.get("aliquota_ir_pct") is not None and not regra_antiga_jcp else _aliquota_ir(
             tp, d["moeda"], data_evento=d_pag or d.get("data_com") or d.get("data_ex") or "",
             tipo_investidor=d.get("tipo_investidor") or "PF", jurisdicao=d.get("jurisdicao") or "BR",
         )
@@ -797,10 +961,15 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
                 recebidos_mes += val_brl
             if d_pag.startswith(ano_s):
                 recebidos_ano += val_brl
+                if estimado:
+                    estimado_ano += val_brl
+                    estimados.add(tk)
             if d_pag.startswith(ano_ant_s):
                 recebidos_ano_ant += val_brl
             if d_pag >= d_12m:
                 recebidos_12m += val_brl
+                if not fora_da_carteira:
+                    recebidos_12m_carteira += val_brl
 
             if d["recorrencia"] == "EXTRAORDINARIO" or tp == "distribuicao_extraordinaria":
                 extraordinarios_total += val_brl
@@ -808,9 +977,9 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
                 recorrentes_total += val_brl
 
             por_empresa[tk] = por_empresa.get(tk, 0.0) + val_brl
-            st_nm = it.get("setor_nome") or it.get("setor") or "Outros"
+            st_nm = it.get("setor_nome") or it.get("setor") or ("Já vendidos" if fora_da_carteira else "Outros")
             por_setor[st_nm] = por_setor.get(st_nm, 0.0) + val_brl
-            cl_nm = it.get("classe_rotulo") or it.get("classe")
+            cl_nm = it.get("classe_rotulo") or it.get("classe") or "Já vendidos"
             por_classe[cl_nm] = por_classe.get(cl_nm, 0.0) + val_brl
 
             if len(d_pag) >= 7:
@@ -839,8 +1008,8 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
                 "url_documento": d["url_documento"],
             })
 
-    dy_cart = round((recebidos_12m / total_atual) * 100.0, 2) if total_atual > 0 else None
-    yoc_cart = round((recebidos_12m / total_investido) * 100.0, 2) if total_investido > 0 else None
+    dy_cart = round((recebidos_12m_carteira / total_atual) * 100.0, 2) if total_atual > 0 else None
+    yoc_cart = round((recebidos_12m_carteira / total_investido) * 100.0, 2) if total_investido > 0 else None
     cresc_anual = (
         round(((recebidos_ano / recebidos_ano_ant) - 1.0) * 100.0, 2)
         if recebidos_ano_ant > 0
@@ -857,6 +1026,7 @@ def dashboard_dividendos(db_path: str | None = None) -> dict:
             else "Quantidades elegíveis calculadas estritamente pelas movimentações na data-com."
         ),
         "eventos_usd_sem_cambio_ignorados": sem_cambio_qtd,
+        "estimado_posicao_atual": {"papeis": sorted(estimados), "recebidos_ano": round(estimado_ano, 2)},
         "indicadores": {
             "recebidos_hoje": round(recebidos_hoje, 2),
             "recebidos_mes": round(recebidos_mes, 2),

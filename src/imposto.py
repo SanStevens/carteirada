@@ -194,7 +194,7 @@ def apurar(ano: int | None = None, movs: list[dict] | None = None, hoje: date | 
     movs = _movimentos_completos() if movs is None else movs
     if not movs:
         return {"ok": True, "vazio": True, "meses": [], "anos": [],
-                "aviso": "Sem compras e vendas no livro. Importe o extrato da B3 (Carteira › Proventos › botão Importar extrato da B3) para apurar o imposto."}
+                "aviso": "Sem compras e vendas no histórico. Importe o extrato da B3 (Carteira › Compras e vendas › Importar extrato da B3) para apurar o imposto."}
     r = processar(movs)
     anos = sorted({int(v["data"][:4]) for v in r["vendas"]} | {int(m["data"][:4]) for m in movs})
     ano = ano or anos[-1]
@@ -310,21 +310,100 @@ GRUPO_CODIGO = {
 }
 
 
+def _eventos_da_carteira(tk: str) -> list[dict]:
+    """Proventos que o app já buscou para os papéis da carteira (tabela proventos), no formato da memória da bolsa.
+    Servem enquanto a memória da bolsa ainda não baixou os proventos daquele papel."""
+    num = lambda d: int(str(d)[:10].replace("-", "")) if d else None
+    try:
+        from db import conectar
+        with conectar() as c:
+            linhas = c.execute("SELECT tipo_evento, data_com, data_ex, data_pagamento, valor_por_ativo, fonte FROM proventos "
+                               "WHERE UPPER(ticker) = ? AND status != 'CANCELADO' AND valor_por_ativo > 0 "
+                               "AND tipo_evento IN ('dividendo','jcp','rendimento_fii','rendimento')", (tk,)).fetchall()
+    except Exception:
+        return []
+    evs, vistos = [], set()
+    for tipo, dcom, dex, dpag, valor, fonte in linhas:
+        if not (dex or dcom):
+            continue
+        chave = (tipo, num(dcom), num(dex), round(float(valor), 8))
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        evs.append({"tipo": "rendimento" if tipo.startswith("rendimento") else tipo, "tipo_original": tipo, "data_com": num(dcom),
+                    "data_ex": num(dex) or num(dcom), "data_pagamento": num(dpag), "valor": float(valor),
+                    "fonte": "fundamentus" if str(fonte or "").lower().startswith("fundamentus") else str(fonte or "")})
+    return evs
+
+
+def _origens_do_livro() -> dict[str, list[tuple[str, str]]]:
+    """Por papel, a data e a observação de cada compra do livro: diz se a posição veio do extrato ou de uma data informada."""
+    out: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    try:
+        from db import conectar
+        with conectar() as c:
+            for tk, dia, obs in c.execute("SELECT ticker, data, COALESCE(observacao, '') FROM movimentacoes WHERE tipo = 'compra'"):
+                out[str(tk).upper()].append((str(dia)[:10], obs))
+    except Exception:
+        pass
+    return out
+
+
+def _origem(compras: list[tuple[str, str]], data_com: str) -> str:
+    """extrato: a posição na data-com vem do extrato da B3; informada: de uma data que a pessoa informou; lancada: de compras digitadas."""
+    ate = [obs for dia, obs in compras if dia <= data_com]
+    if any(o.startswith("posição inicial") for o in ate):
+        return "informada"
+    if ate and all(o.startswith("B3") for o in ate):
+        return "extrato"
+    return "lancada"
+
+
 def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]:
     """Proventos pagos no ano (pela data de pagamento), na quantidade que a pessoa tinha na data com."""
     from bolsa_historica import conectar as conectar_bolsa
     out = []
     ini, fim = ano * 10000 + 101, ano * 10000 + 1231
-    with conectar_bolsa() as c:
+    origens = _origens_do_livro()
+    try:
+        c = conectar_bolsa()
+    except Exception:
+        c = None
+    try:
         for tk in sorted(tickers):
-            evs = [dict(zip(("tipo", "tipo_original", "data_com", "data_ex", "data_pagamento", "valor", "fonte"), r)) for r in c.execute(
-                "SELECT tipo, tipo_original, data_com, data_ex, data_pagamento, valor, fonte FROM evento WHERE ticker=? AND tipo IN "
-                "('dividendo','jcp','rendimento') AND valor > 0", (tk,))]
-            if any(e["fonte"] == "fundamentus" for e in evs):
-                evs = [e for e in evs if e["fonte"] == "fundamentus"]  # o Yahoo junta tipos e repete o que já está aqui
+            evs = []
+            if c is not None:
+                # a lista já combinada da memória da bolsa, a mesma do card da carteira e da aba Proventos: o Fundamentus
+                # manda e o Yahoo entra só onde ele não tem nada (antes do primeiro registro, depois do último, Fiagro)
+                combinados = None
+                try:
+                    import bolsa_ajuste as ba
+                    serie = ba.serie(tk, conn=c)
+                    if serie.get("ok"):
+                        combinados = [{"tipo": e["tipo"], "tipo_original": e.get("tipo_original"), "data_com": e.get("data_com"), "data_ex": e["data_ex"],
+                                       "data_pagamento": e.get("data_pagamento"), "valor": float(e["valor"]), "fonte": e.get("fonte") or "",
+                                       "pagamento_estimado": bool(e.get("pagamento_estimado"))}
+                                      for e in serie.get("eventos") or [] if e.get("tipo") in ("dividendo", "jcp", "rendimento") and e.get("valor")]
+                except Exception:
+                    combinados = None
+                if combinados is not None:
+                    evs = combinados
+                else:   # papel sem cotação na memória: lê os registros direto
+                    try:
+                        evs = [dict(zip(("tipo", "tipo_original", "data_com", "data_ex", "data_pagamento", "valor", "fonte"), r)) for r in c.execute(
+                            "SELECT tipo, tipo_original, data_com, data_ex, data_pagamento, valor, fonte FROM evento WHERE ticker=? AND tipo IN "
+                            "('dividendo','jcp','rendimento') AND valor > 0", (tk,))]
+                    except Exception:
+                        evs = []
+                    if any(e["fonte"] == "fundamentus" for e in evs):
+                        evs = [e for e in evs if e["fonte"] == "fundamentus"]  # o Yahoo junta tipos e repete o que já está aqui
+            if not evs:   # a memória da bolsa ainda não tem os proventos deste papel: usa os que o app já buscou para a carteira
+                evs = _eventos_da_carteira(tk)
+                if any(e["fonte"] == "fundamentus" for e in evs):
+                    evs = [e for e in evs if e["fonte"] == "fundamentus"]
             for e in evs:
                 pag = e["data_pagamento"] or e["data_ex"]
-                if not (ini <= pag <= fim):
+                if not pag or not (ini <= pag <= fim):
                     continue
                 dc = e["data_com"] or e["data_ex"] - 1
                 dcs = f"{str(dc)[:4]}-{str(dc)[4:6]}-{str(dc)[6:8]}"
@@ -334,11 +413,14 @@ def _proventos_do_ano(ano: int, historico_pos: list, tickers: set) -> list[dict]
                 bruto = q * e["valor"]
                 aliq_jcp = 0.175 if pag >= 20260101 else 0.15
                 out.append({"ticker": tk, "tipo": e["tipo"], "data_com": dcs,
-                            "pagamento": f"{str(pag)[:4]}-{str(pag)[4:6]}-{str(pag)[6:8]}", "estimado_pagamento": not e["data_pagamento"],
+                            "pagamento": f"{str(pag)[:4]}-{str(pag)[4:6]}-{str(pag)[6:8]}", "estimado_pagamento": not e["data_pagamento"] or bool(e.get("pagamento_estimado")),
                             "quantidade": q, "valor_por_papel": e["valor"], "bruto": round(bruto, 2),
                             "irrf": round(bruto * aliq_jcp, 2) if e["tipo"] == "jcp" else 0.0,
                             "liquido": round(bruto * (1 - aliq_jcp), 2) if e["tipo"] == "jcp" else round(bruto, 2),
-                            "tipo_incerto": e["fonte"] != "fundamentus"})
+                            "tipo_incerto": e["fonte"] != "fundamentus", "origem": _origem(origens.get(tk, []), dcs)})
+    finally:
+        if c is not None:
+            c.close()
     return out
 
 
@@ -407,7 +489,11 @@ def declaracao(ano: int, movs: list[dict] | None = None) -> dict:
     if any(p["tipo_incerto"] for p in provs):
         avisos.append("Alguns proventos vieram de fonte que não separa dividendo de JCP: confira no informe de rendimentos da corretora.")
     if any(p["estimado_pagamento"] for p in provs):
-        avisos.append("Alguns proventos sem data de pagamento publicada foram contados pela data ex.")
+        avisos.append("Alguns proventos não têm data de pagamento publicada pela fonte: foram contados pela data estimada (prazo típico do papel) ou pela data ex.")
+    informados = sorted({p["ticker"] for p in provs if p.get("origem") == "informada"})
+    if informados:
+        avisos.append("Proventos de " + ", ".join(informados) + " foram contados a partir da data que você informou para a posição, sem extrato "
+                      "da B3: se houve compras em datas diferentes, importe o extrato para a conta ficar exata.")
     avisos.append("Os valores daqui conferem o informe de rendimentos da corretora e das empresas, que é o documento oficial: em diferença, vale o informe.")
     return {
         "ok": True, "ano": ano, "bens_e_direitos": bens,

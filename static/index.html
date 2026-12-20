@@ -140,7 +140,7 @@
             <div class="card stack-panel">
               <div class="stack-head">
                 <span>Camadas da Carteira</span>
-                <button id="btn-quick-add" class="pill-btn pill-glass">+ Novo ativo</button>
+                <button id="btn-quick-add" class="pill-btn pill-glass">Novo ativo</button>
               </div>
 
               <div class="card-stack">
@@ -219,7 +219,7 @@
           </div>
         </div>
 
-        <!-- cadastro de ativo: abre na gaveta, chamado pelo botão do card "Suas posições" e pelo "+ Novo ativo" do Início -->
+        <!-- cadastro de ativo: abre na gaveta, chamado pelo botão do card "Suas posições" e pelo "Novo ativo" do Início -->
         <form id="form-add" class="add-form" data-recolher="Adicionar ativo" data-botao="aqui" data-ajuda="Ações, FIIs, ETFs e cripto precisam só do código, da quantidade e de quanto você pagou. Renda fixa pede também o indexador e a taxa.">
           <label class="fld"><span>Código do ativo</span><input name="ticker" placeholder="PETR4, MXRF11, AAPL, BTC" required autocomplete="off" autocapitalize="characters" /></label>
           <label class="fld"><span>Nome (opcional)</span><input name="nome" placeholder="Petrobras PN" autocomplete="off" /></label>
@@ -232,6 +232,8 @@
               <option value="renda_fixa">Renda fixa</option>
             </select></label>
           <label class="fld"><span>Quantidade</span><input name="quantidade" type="number" step="any" min="0" placeholder="100" required inputmode="decimal" /></label>
+          <label class="fld fld-wide nao-rf"><span>Desde quando você tem</span><input name="desde" type="date" />
+            <small class="fld-dica" id="add-desde-dica">É dessa data em diante que os proventos e o imposto contam este papel.</small></label>
           <label class="fld"><span>Preço médio pago, em R$</span><input name="preco_medio" type="number" step="any" min="0" placeholder="32,50" required inputmode="decimal" /></label>
           <label class="fld"><span>Setor (opcional)</span><input name="setor" placeholder="Petróleo e gás" autocomplete="off" /></label>
           <label class="fld fld-wide so-rf"><span>Indexador da renda fixa</span>
@@ -255,7 +257,7 @@
               <h3>Ativos da carteira</h3>
               <div class="muted">Compare o preço público gratuito com a sua API configurada lado a lado</div>
             </div>
-            <button id="btn-toggle-add" class="pill-btn pill-orange">+ Adicionar ativo</button>
+            <button id="btn-toggle-add" class="pill-btn pill-orange">Adicionar ativo</button>
           </div>
 
 
@@ -534,7 +536,7 @@
               <option value="linha_suporte">Suporte traçado no gráfico</option>
             </select>
             <select id="ev-linha" class="hidden" title="Linha salva" data-label="Qual linha" data-escolha="lista"></select><input hidden id="ev-mult" type="number" step="any" placeholder="Mult. (ex: 1.5)" value="1" style="width:95px" title="Multiplicador opcional (ex: 1.5x média de volume)" />
-            <button type="button" id="btn-ev-add-cond" class="pill-btn pill-dark">+ Adicionar condição</button>
+            <button type="button" id="btn-ev-add-cond" class="pill-btn pill-dark">Adicionar condição</button>
             </div>
             <div id="ev-condicoes-lista" class="ev-lista"></div>
             <div class="linha-ctl ev-valem"><span>As condições valem</span>
@@ -589,7 +591,7 @@
               <div class="ct-itens" id="ct-itens">
                 <div class="ct-itens-cab"><span>Ativo</span><span>Quantidade</span><span>Preço médio (R$)</span><span>Peso desejado (%)</span><span></span></div>
                 <div class="ct-itens-linhas"></div>
-                <button type="button" class="pill-btn pill-dark" id="btn-ct-mais">+ Adicionar ativo</button>
+                <button type="button" class="pill-btn pill-dark" id="btn-ct-mais">Adicionar ativo</button>
               </div>
               <button type="submit" class="pill-btn pill-orange">Criar carteira</button>
             </form>

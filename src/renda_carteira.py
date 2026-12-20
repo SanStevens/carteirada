@@ -64,8 +64,14 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
         ativos = [dict(r) for r in c.execute(
             "SELECT ticker, nome, classe, quantidade, preco_medio FROM ativos WHERE classe != 'renda_fixa' AND quantidade > 0")]
         livro = _livro(c)
+    # papel que já saiu da carteira mas está no histórico: o que ele pagou enquanto era seu conta no recebido,
+    # como na aba Proventos (não entra na lista de ativos nem no rendimento da carteira de hoje)
+    na_carteira = {(a["ticker"] or "").upper() for a in ativos}
+    ativos += [{"ticker": tk, "nome": tk, "classe": "", "quantidade": 0.0, "preco_medio": 0.0, "vendido": True}
+               for tk in sorted(livro) if tk not in na_carteira]
     conn = bh.conectar()
     itens, proximos, sem_dados = [], [], []
+    recebido_12m = 0.0
     por_mes: dict[str, float] = {}
     try:
         for a in ativos:
@@ -73,7 +79,8 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
             qtd = float(a["quantidade"] or 0)
             s = ba.serie(tk, conn=conn)
             if not s.get("ok") or not ba.tem_proventos(s["cobertura"]):
-                sem_dados.append(tk)
+                if not a.get("vendido"):
+                    sem_dados.append(tk)
                 continue
             splits = [(e["data_ex"], float(e["fator"])) for e in s["eventos"]
                       if not e.get("futuro") and e["tipo"] in ("desdobramento", "grupamento", "bonificacao") and e["fator"]]
@@ -91,6 +98,13 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
                 """Com livro: quantas você tinha na data com (base da época). Sem livro: a de hoje, na base de hoje."""
                 if not movs:
                     return qtd
+                try:   # o mesmo livro da aba Proventos e do Imposto: as três telas contam a mesma quantidade na data-com
+                    import dividendos
+                    linhas = dividendos._livro_do_papel(tk)
+                    if linhas:
+                        return dividendos._quantidade_em(linhas, _iso(e["data_com"]), _iso(e["data_ex"]))[0]
+                except Exception:
+                    pass
                 if e["data_com"]:
                     lim = min(e["data_com"], hoje_i)
                 else:  # sem data com: valem as compras até o pregão anterior à data ex
@@ -102,13 +116,15 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
                 if e["tipo"] not in TIPOS_DINHEIRO or not e["valor"]:
                     continue
                 por_acao = float(e["valor"]) if movs else base_hoje(e["data_ex"], float(e["valor"]))
-                liquido = por_acao * acoes_com_direito(e) * ((1 - IR_JCP) if e["tipo"] == "jcp" else 1.0)
+                liquido = por_acao * acoes_com_direito(e) * ((1 - ba.ir_jcp(e["data_pagamento"] or e["data_ex"])) if e["tipo"] == "jcp" else 1.0)
                 if liquido <= 0:
                     continue
                 pag = e["data_pagamento"] or e["data_ex"]
                 eh_renda = e["tipo"] in ba.TIPOS_RENDA  # amortização é capital de volta: aparece nos próximos, não na renda
                 if eh_renda and not e.get("futuro") and e["data_ex"] > um_ano:
                     renda_12m += liquido
+                if eh_renda and um_ano <= pag <= hoje_i and not e.get("futuro"):
+                    recebido_12m += liquido   # o que já caiu na conta nos últimos 365 dias (a mesma janela da aba Proventos)
                 if eh_renda and um_ano < pag <= hoje_i and not e.get("futuro"):
                     chave = f"{str(pag)[:4]}-{str(pag)[4:6]}"
                     por_mes[chave] = por_mes.get(chave, 0.0) + liquido
@@ -116,8 +132,10 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
                     # a quantidade de hoje é a melhor estimativa de quanto você tinha (ou terá) na data com
                     proximos.append({"ticker": tk, "tipo": e["tipo"], "data_com": _iso(e["data_com"]), "data_ex": _iso(e["data_ex"]),
                                      "pagamento": _iso(pag), "por_acao": round(base_hoje(e["data_ex"], float(e["valor"])), 6),
-                                     "valor": round(liquido, 2), "confirmado": not e.get("futuro"),
+                                     "valor": round(liquido, 2), "_exato": liquido, "confirmado": not e.get("futuro"),
                                      "pagamento_estimado": bool(e.get("pagamento_estimado"))})
+            if a.get("vendido"):
+                continue
             r = ba.renda_por_ano(tk, conn=conn)
             pm = float(a["preco_medio"] or 0)
             preco = r.get("preco") or (s["nominal"][-1] if s["nominal"] else None)
@@ -146,9 +164,13 @@ def renda_da_carteira(hoje: date | None = None) -> dict:
         "ok": True,
         "renda_12m": round(total_12m, 2),
         "renda_mensal": round(total_12m / 12, 2),
+        # renda_12m é o que foi anunciado em 12 meses (base do rendimento sobre o custo); recebido_12m é o que já foi pago
+        "recebido_12m": round(recebido_12m, 2),
+        "recebido_mensal": round(round(recebido_12m, 2) / 12, 2),
         "yield_on_cost": round(total_12m / custo * 100, 2) if custo else None,
         "dy_carteira": round(total_12m / valor * 100, 2) if valor else None,
-        "a_receber_total": round(sum(p["valor"] for p in proximos), 2),
+        # soma primeiro e arredonda depois, como a aba Proventos: somar valores já arredondados dava um centavo de diferença
+        "a_receber_total": round(sum(p.pop("_exato") for p in proximos), 2),
         "proximos": proximos[:40],
         "meses": list(reversed(meses)),
         "itens": itens,

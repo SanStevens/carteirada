@@ -139,8 +139,15 @@ def completar(movs: list[dict], eventos: list[dict] | None = None, preco=None, h
             ganho = q * (m["fator"] - 1)
             inteiro = math.floor(ganho + 1e-9)
             novo_q = q + ganho
-            if inteiro > 0:
-                novos.append({**base, "tipo": "bonificacao", "quantidade": float(inteiro),
+            sobra_bonus = novo_q - math.floor(novo_q + 1e-9)
+            p_bonus = preco(tk, m["data"]) if sobra_bonus > 1e-6 else None
+            # com leilão da fração, a bonificação entra inteira com a fração (10,5) e o leilão tira a fração (0,5): sobram
+            # as ações inteiras. Sem preço para o leilão, entram só as inteiras e a posição não fica quebrada.
+            entra = round(ganho, 6) if p_bonus else float(inteiro)
+            if not p_bonus:
+                novo_q = q + inteiro
+            if entra > 0:
+                novos.append({**base, "tipo": "bonificacao", "quantidade": entra,
                               "nota": f"{tk}: bonificação{prop} em {_br(m['data'])}, aplicada pela memória da bolsa: +{inteiro} ações, "
                                       "com custo zero até você informar o custo atribuído pela empresa."})
         # fração: a B3 vende em leilão e deposita o valor

@@ -2551,6 +2551,19 @@ dialog.gaveta::backdrop { background: rgba(10, 8, 4, .46); animation: gavetaFund
 /* ===== CARTEIRA › POSIÇÕES 3.9 ===== */
 #tab-carteira > .ficha-btn { display: none; }                 /* o botão que abre o cadastro mora no card "Suas posições" */
 #form-add:not(.rf) .so-rf { display: none; }
+#form-add.rf .nao-rf { display: none; }
+.fld-dica { display: block; margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.fld-dica b { color: var(--amber); font-weight: 600; }
+/* Card "Faltam as datas": aparece em Proventos e em Imposto enquanto houver papel digitado sem data de compra */
+.fd-card { margin-bottom: 16px; }
+.fd-card .card-head-row { align-items: center; margin-bottom: 0; }
+.fd-card p { margin: 6px 0 0; }
+.fd-papeis { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.fd-papeis span { font-family: var(--font-board); font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-strong); }
+.fd-linha { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 168px; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.fd-linha b { display: block; } .fd-linha small { color: var(--muted); font-size: 12px; }
+.fd-linha input { width: 100%; }
+.ir-origem { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
 .ca-pos { padding: var(--pad); }
 .ca-pos .card-head-row { margin-bottom: 8px; }
 .ca-pos .ca-classes { padding: 0; }
@@ -2817,6 +2830,7 @@ html[data-tema="claro"] .mt-aporte { fill: #d9c48a; opacity: .7; }
 .trap-falta { color: var(--muted); }
 /* compras e vendas */
 .mov-data { text-align: left !important; white-space: nowrap; }
+.mov-nota { display: block; max-width: 440px; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--muted); white-space: normal; }
 .mov-tipo { display: inline-block; padding: 4px 12px; border-radius: 999px; background: var(--surface-2); font-size: 12px; font-weight: 600; text-transform: lowercase; }
 .mov-tipo.compra { background: var(--tinta-pos); color: var(--up); }
 .mov-tipo.venda { background: var(--tinta-neg); color: var(--down); }
@@ -2911,6 +2925,7 @@ tr.ca-editavel:hover .ca-acoes .pill-btn { background: var(--surface); }
 .lc-linhas .mov-tipo { justify-self: start; }
 .lc-q { text-align: right; }
 .lc-q small { display: block; font-family: var(--font-ui); font-size: 12px; color: var(--muted); }
+.lc-nota { grid-column: 1 / -1; margin: -8px 0 12px; font-size: 12px; line-height: 16px; color: var(--muted); }
 .gaveta .ficha-rodape .ce-remover { background: none; color: var(--text-2); padding: 0 12px; }
 .gaveta .ficha-rodape .ce-remover:hover { color: var(--down); }
 /* aba Compras e vendas */

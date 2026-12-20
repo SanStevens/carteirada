@@ -496,7 +496,7 @@ def visao_avancada() -> dict:
         "resumo": {
             "patrimonio": round(total, 2), "investido": cart["resumo"]["total_investido"],
             "ganho_capital": cart["resumo"]["lucro_rs"], "ganho_capital_pct": cart["resumo"]["lucro_pct"],
-            "proventos_12m": renda.get("renda_12m"), "renda_mensal_media": renda.get("renda_mensal"),
+            "proventos_12m": renda.get("recebido_12m"), "renda_mensal_media": renda.get("recebido_mensal"),
             "a_receber": renda.get("a_receber_total"), "yield_on_cost": renda.get("yield_on_cost"),
             "rentabilidade_acumulada_pct": ult["acumulado_pct"] if ult else None,
             "cdi_acumulado_pct": ult["cdi_acumulado_pct"] if ult else None, "medindo_desde": hist.get("medindo_desde"),

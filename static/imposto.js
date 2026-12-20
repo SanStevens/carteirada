@@ -19,6 +19,7 @@
       ANO = AP.ano;
       DEC = await (await fetch("/api/imposto/declaracao?ano=" + ANO, { cache: "no-store" })).json();
     }
+    await window.FaltamDatas?.carregar();
     render();
   }
 
@@ -139,11 +140,18 @@
   }
 
   function proventosHtml() {
-    if (!DEC || !DEC.ok || DEC.vazio || !DEC.proventos.length) return '<div class="card"><p class="muted ir-centro">Nenhum provento entrou na conta deste ano.</p></div>';
+    const semData = window.FaltamDatas?.itens || [];
+    if (!DEC || !DEC.ok || DEC.vazio || !DEC.proventos.length) return `<div class="card"><p class="muted ir-centro">${semData.length
+      ? `Nenhum provento entrou em ${ANO} porque o histórico de compras não mostra posição nas datas de corte. Informe as datas no card acima e eles aparecem aqui.`
+      : `Pelo seu histórico de compras e vendas, você não tinha papel com direito a provento pago em ${ANO}. Se comprou antes do período do extrato importado, importe o extrato desde a primeira compra.`}</p></div>`;
+    const agora = new Date(), hoje = new Date(agora.getTime() - agora.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     const bruto = DEC.proventos.reduce((t, p) => t + (p.bruto || 0), 0), liq = DEC.proventos.reduce((t, p) => t + (p.liquido || 0), 0);
-    return `<div class="card"><p class="ir-ajuda">São os dividendos, JCP e rendimentos que somamos nas fichas da declaração: só entra o que você tinha direito na data-com. Total bruto ${brl(bruto)}, líquido ${brl(liq)}.</p>
+    const aCair = DEC.proventos.filter((p) => p.pagamento > hoje), liqCair = aCair.reduce((t, p) => t + (p.liquido || 0), 0);
+    const origem = { informada: "pela data que você informou", lancada: "por compra que você lançou" };
+    return `<div class="card"><p class="ir-ajuda">São os dividendos, JCP e rendimentos que somamos nas fichas da declaração: só entra o que você tinha direito na data-com. Total bruto ${brl(bruto)}, líquido ${brl(liq)}${aCair.length
+      ? `, sendo ${brl(liqCair)} com pagamento marcado até o fim do ano (a aba Proventos mostra esse valor em A receber)` : ""}.</p>
       <div class="table-wrap" data-paginar="12"><table class="ir-tab"><thead><tr><th>Papel</th><th>Tipo</th><th>Data-com</th><th>Pagamento</th><th class="num">Quantidade</th><th class="num">Por papel</th><th class="num">Bruto</th><th class="num">Líquido</th></tr></thead>
-      <tbody>${DEC.proventos.map((p) => `<tr><td><b>${e(p.ticker)}</b></td><td>${e(p.tipo)}${p.tipo_incerto ? " ?" : ""}</td><td>${dataBR(p.data_com)}</td><td>${dataBR(p.pagamento)}${p.estimado_pagamento ? " *" : ""}</td>
+      <tbody>${DEC.proventos.map((p) => `<tr><td><b>${e(p.ticker)}</b>${origem[p.origem] ? `<small class="ir-origem">${origem[p.origem]}</small>` : ""}</td><td>${e(p.tipo)}${p.tipo_incerto ? " ?" : ""}</td><td>${dataBR(p.data_com)}</td><td>${dataBR(p.pagamento)}${p.estimado_pagamento ? " *" : ""}</td>
         <td class="num">${n(p.quantidade, 0)}</td><td class="num">${n(p.valor_por_papel, 4)}</td><td class="num">${brl(p.bruto)}</td><td class="num">${brl(p.liquido)}</td></tr>`).join("")}</tbody></table></div>
       ${DEC.proventos.some((p) => p.estimado_pagamento) ? '<p class="ir-sub ir-centro">* data de pagamento estimada: a empresa ainda não publicou a data.</p>' : ""}</div>`;
   }
@@ -166,8 +174,9 @@
     const root = $("ir-root");
     if (!root) return;
     if (!AP || !AP.ok) { root.innerHTML = `<div class="card"><p class="neg">${e((AP && AP.erro) || "Falha na apuração.")}</p></div>`; return; }
+    const fd = window.FaltamDatas?.cardHtml("Sem a data de compra, a conta do imposto não sabe o que você tinha em cada data de corte e deixa esses papéis de fora.") || "";
     if (AP.vazio) {
-      root.innerHTML = `<div class="card ir-vazio"><h3>Imposto do investidor</h3><p>${e(AP.aviso)}</p>
+      root.innerHTML = `${fd}<div class="card ir-vazio"><h3>Imposto do investidor</h3><p>${e(AP.aviso)}</p>
         <p class="muted">Com o extrato, o app apura cada mês (isenção de R$ 20 mil, day trade, FII, prejuízo a compensar, IRRF), mostra o DARF com vencimento e monta Bens e Direitos, rendimentos isentos e JCP da declaração.</p></div>`;
       return;
     }
@@ -180,6 +189,7 @@
     root.innerHTML = `
       <div class="ir-topo"><div class="opc-ativos">${AP.anos.map((a) => `<button class="opc-chip ${a === ANO ? "on" : ""}" data-ano="${a}">${a}</button>`).join("")}</div>
         <p class="ir-veredito ${r.darf_total ? "deve" : "ok"}">${veredito(r)}</p></div>
+      ${fd}
       ${UI.faixa([
         { rot: "A pagar em DARF no ano", val: UI.dinheiro(r.darf_total), cls: r.darf_total ? "ambar" : "", sub: `${r.darfs} guia${r.darfs === 1 ? "" : "s"} · código 6015${r.abaixo_de_10_guardado ? ` · ${brl(r.abaixo_de_10_guardado)} guardado: abaixo de R$ 10 só paga quando somar` : ""}` },
         { rot: "Lucro que ficou isento", val: UI.dinheiro(r.ganho_isento), cls: r.ganho_isento ? "pos" : "", sub: "ações em meses com vendas até R$ 20 mil não pagam IR" },
@@ -201,6 +211,7 @@
     const cp = ev.target.closest("[data-copiar]");
     if (cp && cp.closest("#ir-root")) { navigator.clipboard?.writeText(cp.dataset.copiar); cp.textContent = "copiado"; return; }
     if (!ev.target.closest("#ir-root")) return;
+    if (ev.target.closest("[data-fd-abrir]")) { window.FaltamDatas?.abrir(() => { AP = null; carregar(); }); return; }
     const a = ev.target.closest("[data-ano]");
     if (a) { ANO = +a.dataset.ano; AP = null; DARF = null; carregar(); return; }
     const ab = ev.target.closest("[data-ir-aba]");

@@ -678,7 +678,18 @@ def marcas_por_ano(conn: sqlite3.Connection, linha: list[dict]) -> dict[int, int
     return out
 
 
-IR_JCP = 0.15  # imposto retido na fonte sobre JCP (pessoa física); dividendos e rendimentos de FII: isentos
+IR_JCP = 0.15  # imposto retido na fonte sobre JCP (pessoa física) pago até 2025; dividendos e rendimentos de FII: isentos
+IR_JCP_2026 = 0.175  # JCP pago de 01/01/2026 em diante (Lei Complementar 224/2025)
+
+
+def ir_jcp(pagamento) -> float:
+    """Retenção do JCP pela data em que ele é pago: 15% até 2025, 17,5% de 2026 em diante. A mesma regra da aba
+    Proventos e do Imposto, para o card da carteira, a renda e a bola de neve não mostrarem outro valor."""
+    try:
+        d = int(str(pagamento or "").replace("-", "")[:8])
+    except ValueError:
+        d = 0
+    return IR_JCP_2026 if d >= 20260101 else IR_JCP
 
 
 def bola_de_neve(ticker: str, desde: int, valor_inicial: float = 10000.0, aporte_mensal: float = 0.0,
@@ -832,7 +843,7 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
             qtd = q_seu + q_prov  # quem tinha na data com (último pregão antes da data ex)
             for e in por_ex[d]:
                 bruto = qtd * float(e["valor"])
-                liquido = bruto * (1 - IR_JCP) if e["tipo"] == "jcp" else bruto
+                liquido = bruto * (1 - ir_jcp(e.get("data_pagamento") or e["data_ex"])) if e["tipo"] == "jcp" else bruto
                 recebido += liquido
                 if e["tipo"] in TIPOS_RENDA:
                     a["renda"] += liquido
@@ -863,7 +874,7 @@ def _simular(rows: list, splits: list, cash_evs: list, valor_inicial: float, apo
     um_ano = int((_dt(ult) - timedelta(days=365)).strftime("%Y%m%d"))
     qtd = q_seu + q_prov
     fat_depois = lambda dex: _prod(f for dd, f in splits if dd > dex)
-    renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * ((1 - IR_JCP) if e["tipo"] == "jcp" else 1.0)
+    renda_12m = sum(qtd * float(e["valor"]) / fat_depois(e["data_ex"]) * ((1 - ir_jcp(e.get("data_pagamento") or e["data_ex"])) if e["tipo"] == "jcp" else 1.0)
                     for e in cash_evs if e["data_ex"] > um_ano and e["tipo"] in TIPOS_RENDA)
     nao_reinvestido = 0.0 if reinvestir else recebido
     lista = []

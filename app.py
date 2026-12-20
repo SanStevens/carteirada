@@ -525,6 +525,12 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/carteira/lancamentos":
             import lancamentos
             return self._send_json(lancamentos.situacao((qs.get("ticker") or [""])[0]))
+        if p == "/api/carteira/sem-data":   # papéis digitados sem dizer desde quando: proventos e imposto precisam da data
+            import lancamentos
+            return self._send_json({"ok": True, "itens": lancamentos.sem_data()})
+        if p == "/api/carteira/preco-no-dia":
+            import lancamentos
+            return self._send_json(lancamentos.preco_no_dia((qs.get("ticker") or [""])[0], (qs.get("data") or [""])[0]))
         if p == "/api/movimentacoes":
             tk = (qs.get("ticker") or [""])[0]
             return self._send_json({"ok": True, "movimentacoes": listar_movimentacoes(tk)})
@@ -833,6 +839,11 @@ class Handler(BaseHTTPRequestHandler):
             data_venc = (body.get("data_vencimento") or "").strip()
             if not ticker:
                 return self._send_json({"ok": False, "erro": "Informe o ticker/nome do ativo."}, 400)
+            if classe != "renda_fixa":
+                import lancamentos
+                if lancamentos.ja_na_carteira(ticker):   # o papel já está na carteira: soma na posição, sem segunda linha
+                    r = lancamentos.somar_na_posicao(ticker, qtd, pm, (body.get("desde") or "").strip()[:10])
+                    return self._send_json(r, 200 if r.get("ok") else 400)
             with conectar() as conn:
                 conn.execute(
                     """
@@ -843,6 +854,12 @@ class Handler(BaseHTTPRequestHandler):
                     """,
                     (ticker, nome, classe, setor, qtd, pm, indexador, taxa, agora_iso(), data_apl, data_venc),
                 )
+            aviso_data = ""
+            desde = (body.get("desde") or "").strip()[:10]
+            if classe != "renda_fixa" and desde:   # a posição já entra no livro com a data: proventos e imposto contam dali em diante
+                import lancamentos
+                ri = lancamentos.registrar_inicial(ticker, desde)
+                aviso_data = ri.get("aviso") or ("" if ri.get("ok") else ri.get("erro") or "")
             if classe != "renda_fixa":
                 def _bg():
                     try:
@@ -852,7 +869,7 @@ class Handler(BaseHTTPRequestHandler):
                     finally:
                         vivo.envelhecer()   # preço, fundamentos e histórico do ativo novo chegaram: as telas refazem a conta
                 threading.Thread(target=_bg, daemon=True).start()
-            return self._send_json({"ok": True})
+            return self._send_json({"ok": True, "aviso": aviso_data})
         if p == "/api/ativos/editar":
             # corrige uma posição que já existe: quantidade, preço médio e, na renda fixa, indexador, taxa e datas
             try:
@@ -961,6 +978,10 @@ class Handler(BaseHTTPRequestHandler):
             import lancamentos
             res = lancamentos.lancar(str(body.get("ticker") or ""), str(body.get("tipo") or ""), str(body.get("data") or ""),
                                      body.get("quantidade"), body.get("preco"), desde=str(body.get("desde") or ""))
+            return self._send_json(res, 200 if res.get("ok") else 400)
+        if p == "/api/carteira/datas":
+            import lancamentos
+            res = lancamentos.informar_datas(body.get("datas") or {})
             return self._send_json(res, 200 if res.get("ok") else 400)
         if p == "/api/carteira/renda-fixa/movimentar":
             import lancamentos

@@ -314,7 +314,7 @@ function renderBarsChart(itens) {
         <span class="vbar-lbl">${esc(rotulos[idx])}</span>
       </div>`;
     })
-    .join("") || '<p class="muted bars-vazio">Sua carteira ainda não tem ativos. Use “+ Novo ativo” para começar.</p>';
+    .join("") || '<p class="muted bars-vazio">Sua carteira ainda não tem ativos. Use “Novo ativo” para começar.</p>';
 }
 
 function renderStackedCards(markowitz) {
@@ -887,15 +887,53 @@ function abrirCadastroAtivo() {
 window.abrirCadastroAtivo = abrirCadastroAtivo;
 document.getElementById("btn-quick-add").addEventListener("click", () => { irParaAba("carteira"); abrirCadastroAtivo(); });
 document.getElementById("btn-toggle-add").addEventListener("click", abrirCadastroAtivo);
+// Ao dizer desde quando tem o papel, o preço daquele pregão entra no campo (a pessoa troca se pagou outro valor)
+(function () {
+  const f = document.getElementById("form-add"), dica = document.getElementById("add-desde-dica");
+  if (!f || !dica) return;
+  const padrao = dica.textContent;
+  let auto = "", seq = 0;
+  const hoje = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  async function sugerir() {
+    f.desde.max = hoje();
+    const tk = f.ticker.value.trim().toUpperCase(), dia = f.desde.value;
+    if (!tk || !dia || f.classe.value === "renda_fixa") { dica.textContent = padrao; return; }
+    const n = ++seq;
+    let r = {};
+    try { r = await (await fetch(`/api/carteira/preco-no-dia?ticker=${encodeURIComponent(tk)}&data=${dia}`, { cache: "no-store" })).json(); } catch (_) {}
+    if (n !== seq) return;
+    if (!r.ok || r.preco == null) { dica.textContent = padrao; return; }
+    if (!f.preco_medio.value || f.preco_medio.value === auto) { auto = Number(r.preco).toFixed(2); f.preco_medio.value = auto; }
+    const pg = r.pregao || dia;
+    dica.innerHTML = `${esc(tk)} fechou a <b>${fmtBRL(r.fechamento)}</b> em ${pg.slice(8, 10)}/${pg.slice(5, 7)}/${pg.slice(0, 4)}${r.ajustado
+      ? `, o que dá <b>${fmtBRL(r.preco)}</b> por ação de hoje, contando desdobramentos e bonificações que vieram depois` : ""}. Se você pagou outro valor, troque o preço.`;
+  }
+  f.desde.addEventListener("change", sugerir);
+  f.ticker.addEventListener("change", sugerir);
+  f.addEventListener("reset", () => { auto = ""; seq++; dica.textContent = padrao; });
+  f.desde.max = hoje();
+})();
+// o card "Faltam as datas" da tela de Proventos abre a gaveta com uma data por papel
+document.addEventListener("click", (ev) => {
+  if (ev.target.closest("#div-dashboard-box [data-fd-abrir]")) window.FaltamDatas?.abrir(() => carregarDividendos());
+});
 // os campos de renda fixa só aparecem quando a classe é renda fixa
 document.getElementById("form-add").addEventListener("change", (e) => { const f = e.currentTarget; f.classList.toggle("rf", f.classe.value === "renda_fixa"); });
 document.getElementById("form-add").addEventListener("submit", async (e) => {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target).entries());
-  await fetch("/api/ativos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let resp = {};
+  try { resp = await (await fetch("/api/ativos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(); } catch (_) {}
+  const tk = String(body.ticker || "").toUpperCase();
+  if (resp.ok === false) { window.toast?.(resp.erro || `Não deu para salvar ${tk}. Tente de novo.`, "erro", 9000); return; }   // o que a pessoa digitou fica no formulário
   e.target.reset();
   e.target.classList.remove("rf");
-  window.toast?.(`${String(body.ticker || "").toUpperCase()} entrou na carteira.`, "ok");
+  const num = (v) => Number(v || 0).toLocaleString("pt-BR", { maximumFractionDigits: 6 });
+  if (resp.somou) {   // o papel já estava na carteira: somou na posição em vez de criar outra linha
+    window.toast?.(`${tk} já estava na carteira: somei na posição. Agora são ${num(resp.quantidade)}, preço médio ${fmtBRL(resp.preco_medio)}.`, "ok", 9000);
+    if (resp.sem_data > 0) window.toast?.(`${num(resp.sem_data)} de ${tk} ainda estão sem data. Informe em Proventos, no card "Faltam as datas".`, "info", 12000);
+  } else window.toast?.(`${tk} entrou na carteira.`, "ok");
+  if (resp.aviso) window.toast?.(resp.aviso, "info", 12000);
   window.CarteiraAvancada?.recarregar();   // a lista de posições volta em menos de 1 s; o resto do app atualiza em seguida
   await carregarEstado();
 });
@@ -929,24 +967,6 @@ document.getElementById("mercado-busca").addEventListener("input", (e) => {
   renderMercado();
 });
 document.getElementById("btn-mercado-refresh").addEventListener("click", renderMercado);
-document.getElementById("tbody-mercado").addEventListener("click", async (e) => {
-  const btn = e.target.closest("[data-add-b3]");
-  if (!btn) return;
-  const ticker = btn.dataset.addB3;
-  const preco = parseFloat(btn.dataset.preco || "0");
-  const qtdStr = prompt(`Adicionar ${ticker} à carteira — quantidade:`, "10");
-  if (!qtdStr) return;
-  const qtd = parseFloat(qtdStr.replace(",", "."));
-  if (!qtd || qtd <= 0) return;
-  await fetch("/api/ativos", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ticker, nome: btn.dataset.nome || ticker, classe: btn.dataset.classe || "acao_br", setor: btn.dataset.setor || "Geral", quantidade: qtd, preco_medio: preco }),
-  });
-  btn.textContent = "Adicionado";
-  btn.disabled = true;
-  await carregarEstado();
-});
 
 document.getElementById("form-graham").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1277,7 +1297,7 @@ async function carregarMovimentacoesUI() {
   box.innerHTML = `<table>
     <thead><tr><th>Data</th><th>Ativo</th><th>Operação</th><th class="num">Quantidade</th><th class="num">Preço</th><th class="num">Total</th><th></th></tr></thead>
     <tbody>${movs.map((m) => `<tr>
-      <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong></td><td><span class="mov-tipo ${/venda/i.test(m.tipo) ? "venda" : /compra/i.test(m.tipo) ? "compra" : ""}">${esc(String(m.tipo || "").replace(/_/g, " "))}</span></td>
+      <td class="num mov-data">${esc(fmtDataBR(m.data))}</td><td><strong>${esc(m.ticker)}</strong>${/^posição inicial/.test(m.observacao || "") ? `<small class="mov-nota">${esc(m.observacao)}</small>` : ""}</td><td><span class="mov-tipo ${/venda/i.test(m.tipo) ? "venda" : /compra/i.test(m.tipo) ? "compra" : ""}">${esc(String(m.tipo || "").replace(/_/g, " "))}</span></td>
       <td class="num">${qtd(m.quantidade)}</td><td class="num">${fmtBRL(m.preco_unitario)}</td><td class="num">${fmtBRL((m.quantidade || 0) * (m.preco_unitario || 0))}</td>
       <td class="num"><button type="button" class="link-btn mov-apagar" data-mov-apagar="${m.id}">apagar</button></td>
     </tr>`).join("") || `<tr><td colspan="7" class="muted">${filtro ? "Nenhum lançamento de " + esc(filtro) + "." : "Nenhuma operação lançada ainda. Importe o extrato da B3 ou lance a primeira compra."}</td></tr>`}</tbody></table>`;
@@ -1364,6 +1384,12 @@ async function carregarDividendos() {
   const rd = await fetch("/api/dividendos/dashboard");
   const dd = await rd.json();
   const ind = dd.indicadores || {};
+  // papéis digitados sem data de compra: o valor deles é estimativa (quantidade de hoje) até a pessoa informar a data
+  await window.FaltamDatas?.carregar();
+  const est = dd.estimado_posicao_atual || {};
+  const cardDatas = window.FaltamDatas?.cardHtml(est.recebidos_ano
+    ? `Enquanto isso, os proventos deles são estimados com a quantidade de hoje: ${fmtBRL(est.recebidos_ano)} do recebido em ${new Date().getFullYear()} é estimativa, e o imposto não conta estimativa.`
+    : "Sem a data de compra, os proventos desses papéis são estimados com a quantidade de hoje, e o imposto não conta estimativa.") || "";
   const pct = (v) => (v != null ? fmtNum(v, 2) + "%" : "—");
   const mensal = ((dd.series || {}).mensal || []).map((m) => m.valor);
   const fontes = ((dd.participacao || {}).por_empresa || []).map((x) => ({ id: x.chave, rot: x.chave, valor: x.valor }));
@@ -1373,6 +1399,7 @@ async function carregarDividendos() {
   DIV_IND = ind;
   DIV_SEM_CARTEIRA = !ESTADO?.carteira?.itens?.length;
   document.getElementById("div-dashboard-box").innerHTML = `
+    ${cardDatas}
     ${UI.faixa([
       { rot: "Recebido em " + new Date().getFullYear(), val: UI.dinheiro(ind.recebidos_ano), sub: "mês a mês, últimos 12", cls: "ambar", traco: mensal.slice(-12) },
       { rot: "Média por mês", val: UI.dinheiro(ind.media_mensal_12m), sub: "cada barra é um mês", mini: UI.barras(mensal.slice(-12)) },
@@ -1391,7 +1418,7 @@ async function carregarDividendos() {
           <span class="liq"><i>Cai na conta</i><b class="num">${fmtBRL(liq)}</b></span></div></div>`).join("")}</div>
       <p class="ir-nota">O imposto é o que a fonte pagadora já desconta (no JCP, por exemplo). Os valores do topo da tela são os que caem na conta.</p></div>
     ${fontes.length ? `<div class="regua-bloco"><span class="regua-titulo">De onde veio a sua renda</span>${UI.regua(fontes, { clicavel: true, titulo: "Renda por ativo", fmt: (f) => fmtBRL(f.valor) })}</div>` : ""}
-    ${dd.aviso_elegibilidade ? `<p class="muted div-aviso">Sem compras e vendas registradas, parte da conta usa a posição de hoje. Registre o extrato para o valor exato.</p>` : ""}`;
+    ${dd.modo_elegibilidade === "SIMULACAO_POSICAO_ATUAL" && !cardDatas ? `<p class="muted div-aviso">Sem compras e vendas registradas, parte da conta usa a posição de hoje. Registre o extrato para o valor exato.</p>` : ""}`;
   pintarChipsCarteira();
   simularBolaDeNeve(true);
   // a armadilha já abre com a carteira inteira auditada, do mais arriscado ao mais seguro
@@ -2261,7 +2288,7 @@ if (_gsInput && _gsDD) {
                 <option value="">Mais…</option>
                 <option value="dividendos">Dividendos</option>
                 <option value="backtest">Backtest</option>
-                <option value="carteira">+ Carteira</option>
+                <option value="carteira">Adicionar à carteira</option>
                 <option value="noticias">Notícias</option>
               </select>
             </div>
@@ -2542,7 +2569,7 @@ async function abrirRaioX(ticker) {
         <button class="pill-btn pill-dark" onclick="acaoRapidaAtivo('favorito','${esc(tk)}')">${d.favorito ? "★ Favorito" : "☆ Favoritar"}</button>
         <button class="pill-btn pill-dark" onclick="acaoRapidaAtivo('grafico','${esc(tk)}')">Abrir Gráfico</button>
         <button class="pill-btn pill-dark" onclick="acaoRapidaAtivo('alerta','${esc(tk)}')">Criar Alerta</button>
-        <button class="pill-btn pill-orange" onclick="acaoRapidaAtivo('carteira','${esc(tk)}')">+ Carteira</button>
+        <button class="pill-btn pill-orange" onclick="acaoRapidaAtivo('carteira','${esc(tk)}')">Adicionar à carteira</button>
       </div>
     </div>
     <div class="raiox-grid">
