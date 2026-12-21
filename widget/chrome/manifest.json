@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Carteirada",
+  "version": "1.1.0",
+  "description": "A variação do dia no ícone, o painel do Carteirada num clique e a sua posição nas páginas de ações. Lê só o Carteirada do seu computador.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt66xUk6lN/uY+BniNqdnmtC4MIK83FISOu7SxCnrvGDnLXn3T8w0qstDd6P/1Ue6IHzM1qpSldgZvMGqE8unMkV+g0rqTpZkeR0Srwb6piin0TSkGTw8+QSG/zpHTHXHL4mChSciO3i0TfsjoomzCKIgozg/cKs14Y+z2KuE/zg2n1GwxFuNIzHqV/YQ95mQ9YXg69maI9od4gvM4qLwvCsCQcXjRYXl1nUaQVPQe7lyBR0rm+cm+x3hf0vYrb0pP/PgSC2oEOAFJXvGxRk5L21LKAz/yZLMbSLQl6aorSfMVOYkN6etd6XX45y/sThuzGXFYDnekpoYKLARQiPNBQIDAQAB",
+  "icons": { "16": "icones/16.png", "32": "icones/32.png", "48": "icones/48.png", "128": "icones/128.png" },
+  "action": { "default_popup": "popup.html", "default_title": "Carteirada", "default_icon": { "16": "icones/16.png", "32": "icones/32.png" } },
+  "background": { "service_worker": "fundo.js" },
+  "permissions": ["alarms"],
+  "host_permissions": ["http://127.0.0.1:8766/*"],
+  "content_scripts": [{
+    "matches": [
+      "https://investidor10.com.br/acoes/*", "https://investidor10.com.br/fiis/*", "https://investidor10.com.br/fiagros/*",
+      "https://investidor10.com.br/bdrs/*", "https://investidor10.com.br/etfs/*",
+      "https://statusinvest.com.br/acoes/*", "https://statusinvest.com.br/fundos-imobiliarios/*", "https://statusinvest.com.br/fiagros/*",
+      "https://statusinvest.com.br/bdrs/*", "https://statusinvest.com.br/etfs/*",
+      "https://www.google.com/finance/quote/*"
+    ],
+    "js": ["selo.js"],
+    "run_at": "document_idle"
+  }],
+  "web_accessible_resources": [{
+    "resources": ["fontes/*.woff2"],
+    "matches": ["https://investidor10.com.br/*", "https://statusinvest.com.br/*", "https://www.google.com/*"]
+  }]
+}

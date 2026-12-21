@@ -599,7 +599,7 @@ def perguntar_ia(pergunta: str = "", db_path: str | None = None) -> dict:
     if not provider:
         return {
             "ok": False,
-            "erro": "Nenhuma IA configurada. Abra APIs e IA para conectar Ollama local ou sua chave. Todas as análises quantitativas funcionam 100% sem IA.",
+            "erro": "Nenhuma IA configurada. Abra Ajustes › Conexões para conectar Ollama local ou sua chave. Todas as análises quantitativas funcionam 100% sem IA.",
         }
 
     analise = analisar_agora(db_path=db_path)

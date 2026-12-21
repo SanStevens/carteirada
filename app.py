@@ -302,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
     # Também não apagam o cache: ou só leem, ou gravam em tabela que nenhuma tela guardada usa, ou (lançamento pelo robô)
     # já avisam o cache sozinhas quando mudam a carteira (lancamentos._invalidar). Antes, cada mensagem que chegava no
     # WhatsApp, de qualquer conversa, e cada consulta de um robô faziam a próxima leitura da tela esperar a conta inteira.
+    SO_LEITURA |= {"/api/widget/instalar", "/api/widget/remover", "/api/widget/extensao"}
     SO_LEITURA |= {"/api/whatsapp/recebida", "/api/bot/acao", "/mcp", "/api/robo/mensagem",
                    "/api/tecnica/regua", "/api/tecnica/estudos", "/api/desenhos", "/api/workspaces"}
 
@@ -364,6 +365,9 @@ class Handler(BaseHTTPRequestHandler):
         p = parsed.path
         qs = parse_qs(parsed.query or "")
 
+        if p == "/api/widget":   # o widget fora do navegador (Mac, Windows, Chrome): instalado? ligado?
+            import widget_local
+            return self._send_json(widget_local.estado())
         if p == "/api/instancia":
             self.send_response(200)
             self.end_headers()
@@ -408,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(STATIC_DIR, "avisos.js"), "application/javascript; charset=utf-8")
         if p == "/pedagio-pix.svg":
             return self._send_file(os.path.join(STATIC_DIR, "pedagio-pix.svg"), "image/svg+xml")
-        if p in ("/conexoes.js", "/boasvindas.js"):
+        if p in ("/conexoes.js", "/boasvindas.js", "/widget.js"):
             return self._send_file(os.path.join(STATIC_DIR, p[1:]), "application/javascript; charset=utf-8")
         if p == "/opcoes.js":
             return self._send_file(os.path.join(STATIC_DIR, "opcoes.js"), "application/javascript; charset=utf-8")
@@ -795,6 +799,13 @@ class Handler(BaseHTTPRequestHandler):
                 saved=anterior.get("config",{})
                 if not anterior.get("tem_segredo") or any(saved.get(k)!=cfg.get(k) for k in ("host","usuario","porta","seguranca")):
                     return self._send_json({"ok":False,"erro":"Informe a senha de aplicativo para esta conta e servidor."})
+
+        if p in ("/api/widget/instalar", "/api/widget/remover"):
+            import widget_local
+            return self._send_json(widget_local.iniciar(p.rsplit("/", 1)[-1]))
+        if p == "/api/widget/extensao":
+            import widget_local
+            return self._send_json(widget_local.abrir_extensao())
 
         if p == "/api/pregao/assistir":
             return self._send_json({"ok": True, "assistindo": PREGAO.assistir(list(body.get("tickers") or []))})

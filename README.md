@@ -69,6 +69,7 @@ Não precisa de `pip`, `npm` nem conta em lugar nenhum: é só o Python que já 
 
 ## Atualizações
 
+- **21/12/2026 · O Carteirada sem abrir o Carteirada.** Um widget mostra o dia da carteira, o próximo provento e o que caiu na conta sem abrir o navegador: na barra de menu do Mac (ou na bandeja do Windows), na área de trabalho em três tamanhos e num painel que abre ao passar o mouse. Dá para ligar e desligar o Carteirada por ele. Avisos do sistema só para o que pede ação ou é boa notícia: caiu na conta, data com amanhã, DARF vencendo e o fechamento do pregão. A extensão do Chrome põe a variação do dia no ícone e, nas páginas de ações do Investidor10, Status Invest e Google Finance, um selo com a sua posição naquele papel e a conta de "e se eu comprar mais aqui" (preço médio novo e quanto a renda sobe). Instala em **Ajustes › Widget**, num clique. O Windows está em teste.
 - **20/12/2026 · Opções no imposto, data de aprovação dos dividendos e papéis com número no código.** Negócios com opções do extrato de Negociação entram no imposto pela regra da Receita: o resultado sai na venda, na recompra do que foi lançado ou no vencimento sem exercício, e no exercício o prêmio vai para o custo ou para a venda da ação (venda coberta exercida soma o prêmio à venda). Opção não vira posição da carteira. Os 10% sobre dividendos acima de R$ 50 mil no mês seguem a regra de transição da lei pela data de aprovação que a B3 publica (o Itaú aprovou em dezembro de 2025 proventos com data com em 2026 inteiro); sem ela, pela data com. B3SA3, B5P211, BDRs como M1TA34 e outros papéis com número na raiz do código voltam a entrar pelo extrato e a ter cotação. JCP creditado em dezembro e pago no ano seguinte não entra mais nas duas declarações. ETFs que já saíram da bolsa são reconhecidos pelo nome.
 - **20/12/2026 · Cada papel no imposto certo, inclusive os que saíram da bolsa.** Fundo que já saiu da bolsa (incorporado ou encerrado) não está no catálogo do mercado e caía como "papel desconhecido", calculado a 15%. Um FII nessa situação paga 20%. Agora o imposto confere o tipo de cada papel no histórico oficial de pregões da B3, que guarda também quem já saiu, e onde a B3 é clara vale ela: isso também corrigiu papéis que o catálogo marcava errado (ação marcada como Fiagro, fundos de infraestrutura isentos marcados como FII, FII marcado como ETF, units marcadas como ETF). Papel que o importador não achou no catálogo não ganha mais a isenção de R$ 20 mil das ações. Recibo de subscrição de fundo segue o fundo. FIDC, FIP e fundos fiscais (FINAM, FINOR, FISET) vão para "Para conferir", e o aviso agora explica que o imposto muda com o tipo do papel.
 - **20/12/2026 · ETF com classe própria e Tesouro a mercado.** ETF (BOVA11, IVVB11, B5P211 e os outros) agora é a classe ETFs, com meta própria na carteira ideal: antes o extrato importado jogava todo ETF em Ações e a meta de ETFs ficava zerada. Quem já tinha ETF em Ações ou em "Exterior / ETFs" passa para ETFs uma vez, na abertura, e uma meta de Exterior antiga ganha aviso para conferir. Nos alertas, nas camadas do Início, nas crises e nas estratégias, o ETF conta pelo que carrega: ETF de Ibovespa é bolsa Brasil, de S&P é exterior, de IMA-B é renda fixa. Tesouro Direto passa a valer o preço de resgate de hoje, pela base pública do Tesouro Transparente, com a curva do lado: a mercado é o que você recebe vendendo hoje, na curva é o que ele paga se levar até o vencimento. CDB e outros títulos continuam na curva. Aporte em renda fixa rende só a partir do dia em que entrou (antes contava desde a primeira aplicação).
@@ -227,6 +228,7 @@ static/                 Interface (HTML, CSS e JavaScript)
 tests/                  Testes automáticos
 whatsapp/               Ponte local do WhatsApp (Node, opcional)
 ferramentas/            Ponte MCP e gerador do QR do Pix
+widget/                 Widget da barra do Mac, da bandeja do Windows e extensão do Chrome
 data/                   Seus dados: banco, memória da bolsa e sessão do WhatsApp
 ```
 
@@ -265,6 +267,16 @@ Achou uma falha? Abra uma [issue](../../issues) descrevendo o problema (sem publ
 Carteirada é desenvolvido por [Matheus Mongarde](https://github.com/matheusmongarde). As novidades saem primeiro no X: [@mongarde](https://x.com/mongarde).
 
 Os nomes de investidores e de métodos aparecem como crédito do método estudado. Não há vínculo, patrocínio nem aval de nenhuma pessoa, empresa ou bolsa citada.
+
+## Widget (Mac, Windows e Chrome)
+
+Para ver a carteira sem abrir o app: em **Ajustes › Widget**, clique em **Instalar**. O próprio Carteirada monta o widget neste computador, sem conta de desenvolvedor e sem baixar nada de fora (no Windows ele baixa só a biblioteca do WebView2 da Microsoft). O widget abre sozinho quando o computador liga.
+
+- **Mac:** ícone na barra de menu e, se quiser, um widget na área de trabalho ao lado dos widgets da Apple. Pelo terminal: `python3 widget/mac/instalar.py` (e `--remover` para tirar).
+- **Windows (em teste):** ícone na bandeja, no menu Iniciar e na área de trabalho. Pelo terminal: dois cliques em `widget/windows/Instalar widget.bat`. Se algo não funcionar, abra uma issue com o arquivo `%LOCALAPPDATA%\Carteirada\Widget\widget.log`.
+- **Chrome:** em `chrome://extensions`, ligue o Modo do desenvolvedor e carregue a pasta `widget/chrome`. Funciona com o widget instalado.
+
+Os números saem do Carteirada deste computador e não vão para lugar nenhum. Os valores em reais começam escondidos (aparecem ao passar o mouse).
 
 ## Bugs e PRs
 

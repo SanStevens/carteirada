@@ -28,7 +28,7 @@ const AREAS = [
   { id: "estrategias", nome: "Estratégias", abas: [["estrategias", "Métodos"], ["regra", "Criar regra"], ["carteiras-teste", "Carteiras de teste"]] },
   { id: "alertas", nome: "Alertas", abas: [["alertas", "Alertas"]] },
   { id: "pedagio", nome: "Pedágio", abas: [["pedagio", "Pedágio"]] },
-  { id: "ajustes", nome: "Conexões: APIs e IA", abas: [["config", "Conexões"]] },
+  { id: "ajustes", nome: "Ajustes", abas: [["config", "Conexões"], ["widget", "Widget"]] },
 ];
 const AREA_DA_ABA = Object.fromEntries(AREAS.flatMap((a) => a.abas.map(([t]) => [t, a])));
 // A página do ativo pertence à área Mercado, mas tem cabeçalho e abas próprios (ativo.js)

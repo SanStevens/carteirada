@@ -12,4 +12,7 @@ Seus dados ficam só no seu computador, na pasta data/.
 Alertas por e-mail são opcionais: Alertas > configure o SMTP do seu provedor.
 
 Termos de uso e Política de privacidade: arquivos TERMOS.md e PRIVACIDADE.md nesta pasta
-(também abrem dentro do app, em Conexões > Termos e privacidade). Não é recomendação de investimento.
+(também abrem dentro do app, em Ajustes > Conexões > Termos e privacidade). Não é recomendação de investimento.
+
+Widget: em Ajustes > Widget, clique em Instalar. A carteira na barra do Mac (ou na bandeja
+do Windows, ainda em teste) e na área de trabalho, sem abrir o navegador.
